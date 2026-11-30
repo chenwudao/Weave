@@ -66,6 +66,16 @@ window.__ModuleLoader__.load({
     const manage = 'labweave:manage-plugins'
     const nameChanged = 'labweave:assistant-name-changed'
     const openProfileEvent = 'labweave:open-assistant-profile'
+    const guideOpenEvent = 'labweave:open-guide'
+    const guideBotInfoEvent = 'labweave:guide-bot-info'
+    const guideSeenKey = 'weave.guide.first-use.v1'
+    const guidePositionKey = 'weave.guide.position.v1'
+    const guideResearchKey = 'weave.guide.research-dialogue.v1'
+    const modelSetupDeferredKey = 'weave.guide.defer-model.v1'
+    function guideSaved(key) { try { return localStorage.getItem(key) } catch { return null } }
+    function saveGuide(key, value) { try { localStorage.setItem(key, value) } catch {} }
+    const guideCreateEvent = 'labweave:guide-create-project'
+    const guideCreatedEvent = 'labweave:guide-project-created'
     const profileChanged = 'labweave:assistant-profile-changed'
     const pageKey = 'labweave-project-page'
     const welcomeKey = 'labweave-welcome'
@@ -417,7 +427,7 @@ window.__ModuleLoader__.load({
       pluginMarket: 'statusProvided incompatible noCompatibleVersion exempted',
       pluginRecommendations: 'version-error restart-required',
       'settings.account': 'onboardingBrand onboardingIntroduction onboardingCreditDescription onboardingProcessDescription onboardingNoCreditDescription backToHarness settingsSignedOutTitle settingsSignedOutDescription quotaDescription',
-      'settings.models': 'weaveGuide weaveGuideModel weaveGuideProject weaveGuideProjectBody weaveGuideChat weaveGuideChatBody weaveGuideKeyBody onboardingTitle onboardingProvider onboardingChooseProvider keyHelp weaveFirstIntro weaveFirstKey weaveFirstSteps weaveFirstLater weaveFirstLocal',
+      'settings.models': 'weaveGuide weaveGuideModel weaveGuideProject weaveGuideChat weaveTryResearch onboardingTitle onboardingProvider onboardingChooseProvider keyHelp weaveFirstIntro weaveFirstKey weaveFirstSteps weaveFirstLater weaveFirstLocal',
       shortcuts: 'web-document',
       sidebarBrowser: 'error.application-origin',
       sidebarOffice: 'unavailable',
@@ -443,20 +453,9 @@ window.__ModuleLoader__.load({
       },
       weaveGuide: { zh: '使用指引', en: 'Getting started' },
       weaveGuideModel: { zh: '配置模型', en: 'Connect a model' },
-      weaveGuideKeyBody: {
-        zh: '在模型供应商的开发者控制台创建 API Key。打开「模型与 API」，选择同一家供应商并保存密钥。',
-        en: 'Create an API key in your provider’s developer console. Open Models & API, select the same provider, and save your key.',
-      },
-      weaveGuideProject: { zh: '创建第一个项目', en: 'Create your first project' },
-      weaveGuideProjectBody: {
-        zh: '点击左侧「工作区」旁的加号，给项目命名。没有密钥时也可以先建项目，之后再配置模型。',
-        en: 'Select the plus button beside Workspace and name your project. You can create the project before connecting a model.',
-      },
-      weaveGuideChat: { zh: '开始一轮项目对话', en: 'Start a project conversation' },
-      weaveGuideChatBody: {
-        zh: '进入项目的「聊天」，说清目标和手头的资料。例如「请根据我添加的资料，整理主要结论并标注出处」。需要分派时，可以在「项目任务」查看 Bot 的进度。',
-        en: 'Open Chat in your project and describe your goal and available sources. Try “Summarise the main findings from the material I added and cite the sources.” View delegated work in Project Tasks.',
-      },
+      weaveGuideProject: { zh: '准备项目', en: 'Set up a project' },
+      weaveGuideChat: { zh: '试发一条项目消息', en: 'Send a project message' },
+      weaveTryResearch: { zh: '先看科研快跑', en: 'Preview the research walkthrough' },
       weaveFirstIntro: {"zh": "连接模型后，就可以在 Weave 里提问、分析资料和分派项目任务。", "en": "Connect a model to ask questions, analyse sources and delegate project tasks in Weave.", "ja": "モデルを接続すると、質問、資料の分析、プロジェクト作業の分担ができます。", "de": "Verbinden Sie ein Modell, um Fragen zu stellen, Quellen auszuwerten und Projektaufgaben zu verteilen.", "es": "Conecta un modelo para hacer preguntas, analizar fuentes y delegar tareas.", "fr": "Connectez un modèle pour poser des questions, analyser vos sources et déléguer des tâches.", "pt": "Conecte um modelo para fazer perguntas, analisar fontes e delegar tarefas.", "ru": "Подключите модель, чтобы задавать вопросы, анализировать материалы и поручать задачи."},
       weaveFirstKey: {"zh": "第一次使用 API Key？", "en": "New to API keys?", "ja": "API キーを初めて使いますか？", "de": "Zum ersten Mal einen API-Schlüssel verwenden?", "es": "¿Es tu primera clave de API?", "fr": "Première utilisation d’une clé API ?", "pt": "É sua primeira chave de API?", "ru": "Впервые используете ключ API?"},
       weaveFirstSteps: {"zh": "在模型供应商的开发者控制台创建并复制 API Key。在下方选择同一家供应商，把密钥粘贴到 API Key 栏，再点“保存并继续”。", "en": "Create and copy a key in your provider’s developer console. Select the same provider below, paste the key into the API Key field, then save.", "ja": "提供元の開発者コンソールでキーを作成してコピーします。下で同じ提供元を選び、API Key 欄に貼り付けて保存します。", "de": "Erstellen und kopieren Sie einen Schlüssel in der Entwicklerkonsole Ihres Anbieters. Wählen Sie unten denselben Anbieter, fügen Sie den Schlüssel ein und speichern Sie.", "es": "Crea y copia una clave en la consola del proveedor. Elige ese proveedor abajo, pega la clave y guarda.", "fr": "Créez et copiez une clé dans la console de votre fournisseur. Sélectionnez ce fournisseur ci-dessous, collez la clé et enregistrez.", "pt": "Crie e copie uma chave no console do provedor. Selecione o mesmo provedor abaixo, cole a chave e salve.", "ru": "Создайте ключ в консоли разработчика поставщика и скопируйте его. Выберите того же поставщика ниже, вставьте ключ и сохраните."},
@@ -980,7 +979,6 @@ window.__ModuleLoader__.load({
       .lw-active-profile-entry .lw-hero-entry-name{max-width:100%}
       .lw-active-profile-entry .lw-hero-avatar-badge .lw-icon{width:11px;height:11px}
       .lw-assistant-flight{position:fixed;inset:0;z-index:110;pointer-events:none}
-      .lw-welcome-guide{position:absolute;inset-block-start:12px;inset-inline-end:16px}
       .lw-welcome{position:relative;box-sizing:border-box;display:grid;place-content:center;justify-items:center;gap:clamp(16px,3vh,24px);width:100%;height:100%;padding:24px;text-align:center}
       .lw-welcome .lw-brand-mark{width:clamp(64px,13vmin,96px);height:auto;aspect-ratio:1}
       .lw-welcome h1{margin:0;color:var(--dsw-alias-label-primary);font-size:clamp(24px,4vmin,34px);font-weight:600;line-height:1.3}
@@ -1056,7 +1054,32 @@ window.__ModuleLoader__.load({
       /* Right Sidebar Links & Clean Hero Chrome */
       .lw-hero-ctx-btn{border:0;background:transparent;padding:2px 6px;border-radius:6px;font:inherit;font-size:var(--lw-ui-sm);line-height:1.45;color:var(--dsw-alias-label-secondary);cursor:pointer;text-align:start;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .lw-hero-ctx-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-      .lw-first-model-guide p{margin:.35em 0 .7em}.lw-first-model-guide summary{cursor:pointer;padding:.25em 0}.lw-first-model-guide details p{color:var(--dsw-alias-label-secondary);line-height:1.5}
+      .lw-first-model-guide{display:grid;gap:6px}
+      .lw-first-model-guide p{margin:0;color:var(--dsw-alias-label-secondary);line-height:1.55}
+      .lw-first-model-guide .lw-btn{padding-inline:6px}
+      .lw-guide-float{position:fixed;inset:0;z-index:85;pointer-events:none}
+      body:has([data-shortcut-modal="settings"]:not([hidden])) .lw-guide-float{visibility:hidden}
+      .lw-guide-float>.lw-guide-launcher{position:absolute;box-sizing:border-box;inline-size:44px;block-size:44px;min-block-size:0;padding:0;display:grid;place-items:center;transform:translate(-50%,-50%);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-2,Canvas);box-shadow:var(--dsw-elevation-card,0 2px 12px #0001);pointer-events:auto;touch-action:none;cursor:grab;user-select:none}
+      .lw-guide-float>.lw-guide-launcher:active{cursor:grabbing}
+      .lw-guide-float>.lw-guide-launcher[aria-expanded=true]{color:var(--dsw-alias-state-business-primary,#3b82f6);border-color:currentColor}
+      .lw-guide-launch-text{display:grid;gap:1px;text-align:center;font-size:var(--lw-ui-sm);font-weight:600;line-height:1.12}
+      .lw-start-guide{box-sizing:border-box;position:absolute;pointer-events:auto;overflow:auto;display:grid;grid-auto-rows:max-content;align-content:start;gap:10px;padding:14px 16px;border:.5px solid var(--dsw-alias-border-l3,#8885);border-radius:var(--dsw-radius-lg,14px);color:var(--dsw-alias-label-primary,CanvasText);background:var(--dsw-alias-bg-layer-2,Canvas);box-shadow:var(--dsw-elevation-panel,0 8px 26px #0002);font-family:var(--dsw-font-family,inherit);font-size:var(--lw-ui-base);line-height:1.5}
+      .lw-start-guide-header{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--dsw-alias-label-secondary);font-size:var(--lw-ui-sm)}
+      .lw-start-guide-header>span:first-child{margin-inline-end:auto}
+      .lw-start-guide h2,.lw-start-guide p{margin:0;overflow-wrap:anywhere}
+      .lw-start-guide h2{font-size:var(--lw-ui-md);font-weight:600}
+      .lw-start-guide p{color:var(--dsw-alias-label-secondary)}
+      .lw-start-guide [role="alert"]{color:var(--dsw-alias-state-error-primary,#b33)}
+      .lw-start-guide-progress{display:flex;gap:4px}
+      .lw-start-guide-progress span{flex:1;height:3px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover,#8883)}
+      .lw-start-guide-progress span[data-reached]{background:var(--dsw-alias-state-business-primary,#3b82f6)}
+      .lw-start-guide-options{display:grid;gap:6px}
+      .lw-start-guide-options>.lw-btn{justify-content:flex-start;white-space:normal;text-align:start}
+      .lw-start-guide-flow{display:flex;flex-wrap:wrap;gap:5px;margin:0;padding:0;list-style:none}
+      .lw-start-guide-flow>li{padding:2px 7px;border:.5px solid var(--dsw-alias-border-l2,#8884);border-radius:999px;color:var(--dsw-alias-label-secondary);font-size:var(--lw-ui-sm)}
+      .lw-start-guide-flow>li[aria-current]{background:var(--dsw-alias-interactive-bg-hover,#8882);color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-state-business-primary,#3b82f6)}
+      .lw-start-guide .lw-start-guide-prompt{box-sizing:border-box;max-block-size:12rem;overflow:auto;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l2,#8884);border-radius:var(--dsw-radius-md,8px);white-space:pre-wrap;color:var(--dsw-alias-label-primary)}
+      .lw-start-guide-actions{align-items:center;justify-content:flex-end}
       .lw-conversation-progress{min-width:0}
       .lw-project-finding{min-width:0;margin:0;padding:0;overflow-wrap:anywhere;color:var(--dsw-alias-label-secondary,inherit);font:inherit}
       .lw-project-finding details,.lw-project-finding>p{margin:0;padding:4px 0}
@@ -1445,7 +1468,7 @@ window.__ModuleLoader__.load({
       .lw-canvas-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;min-width:0;flex:none;padding:5px 10px;border-block-end:.5px solid var(--dsw-alias-border-l2,#8883)}
       .lw-canvas-progress{color:var(--dsw-alias-label-secondary);font-size:var(--lw-ui-xs);overflow-wrap:anywhere}
       .lw-canvas-layout{flex:none;color:var(--dsw-alias-label-secondary);font-size:var(--lw-ui-xs)}
-      .lw-canvas-categories{display:flex;gap:6px;overflow:auto;flex:1;min-width:0;padding:2px}
+      .lw-canvas-categories{display:flex;gap:6px;overflow:auto;flex:0 0 100%;min-width:0;padding:2px}
       .lw-canvas-controls{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:2px;min-width:0;margin-inline-start:auto;font-size:var(--lw-ui-xs);font-variant-numeric:tabular-nums}
       .lw-canvas-controls button{min-width:26px;min-height:26px;padding:3px 6px}
       .lw-canvas-icon-control{position:relative;display:inline-flex;flex:none;vertical-align:middle}
@@ -2119,26 +2142,34 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(false)
       const [error, setError] = React.useState('')
       const progress = React.useRef({ profile: false, credential: false })
+      const [help, setHelp] = React.useState('')
       const providerInput = React.useRef(null)
+      const deferred = automatic && !explicit && guideSaved(modelSetupDeferredKey) === '1'
       const hasModel = state.rows.some(row => row.entry.active && (row.entry.provider === 'deepseek-account'
         ? row.accountAvailable === true : row.apiKeyEnv === undefined || row.credential?.configured === true))
       React.useEffect(() => {
-        if ((automatic || explicit) && state.status === 'idle') void controller.load()
-      }, [automatic, explicit, controller, state.status])
+        if (!deferred && (automatic || explicit) && state.status === 'idle') void controller.load()
+      }, [automatic, explicit, deferred, controller, state.status])
       React.useEffect(() => {
-        if ((!automatic && !explicit) || (!explicit && hasModel && !progress.current.profile)) complete()
-      }, [automatic, explicit, hasModel, complete])
+        if (deferred || (!automatic && !explicit) || (!explicit && hasModel && !progress.current.profile)) complete()
+      }, [automatic, explicit, deferred, hasModel, complete])
       React.useEffect(() => {
         if (state.status === 'ready') providerInput.current?.focus()
       }, [state.status])
-      if ((!automatic && !explicit) || (!explicit && hasModel && !progress.current.profile)
-        || state.status === 'idle' || state.status === 'loading' && state.rows.length === 0) return null
+      if (deferred || (!automatic && !explicit) || (!explicit && hasModel && !progress.current.profile)) return null
+      if (state.status === 'idle' || state.status === 'loading' && state.rows.length === 0) {
+        return h('span', { hidden: true, 'data-lw-model-setup-pending': '' })
+      }
 
       const suppliers = state.rows.filter(row => row.entry.provider !== 'deepseek-account'
         && state.namespaces.has(row.entry.settingsNs))
       const selected = suppliers.find(row => row.entry.provider === provider)
       const namespace = selected && state.namespaces.get(selected.entry.settingsNs)
-      const close = () => { if (!busy) complete() }
+      const close = () => {
+        if (busy) return
+        if (automatic && !explicit && !hasModel) saveGuide(modelSetupDeferredKey, '1')
+        complete()
+      }
       const save = async event => {
         event.preventDefault()
         if (busy || !selected || !state.writable) return
@@ -2197,8 +2228,15 @@ window.__ModuleLoader__.load({
           : h('form', { className: 'lw-form', onSubmit: save },
             !hasModel && h('section', { className: 'lw-first-model-guide' },
               h('p', null, t('weaveFirstIntro')),
-              h('details', null, h('summary', null, t('weaveFirstKey')), h('p', null, t('weaveFirstSteps'))),
-              h('details', null, h('summary', null, t('weaveFirstLater')), h('p', null, t('weaveFirstLocal')))),
+              h('div', { className: 'lw-actions' },
+                ...[['weaveFirstKey', 'weaveFirstSteps'], ['weaveFirstLater', 'weaveFirstLocal']].map(([label, body]) =>
+                  Btn({ key: body, variant: 'ghost', size: 'sm', 'aria-expanded': help === body,
+                    onClick: () => setHelp(help === body ? '' : body) }, t(label)))),
+              help && h('p', { role: 'status' }, t(help))),
+            !explicit && !hasModel && Btn({ variant: 'secondary', disabled: busy, onClick: () => {
+              close()
+              window.dispatchEvent(new CustomEvent(guideOpenEvent))
+            } }, t('weaveTryResearch')),
             h('label', null, t('onboardingProvider'), h(Select, { value: provider, innerRef: providerInput,
               ariaLabel: t('onboardingProvider'), placeholder: t('onboardingChooseProvider'),
               disabled: busy || progress.current.profile || !state.writable,
@@ -3958,6 +3996,9 @@ window.__ModuleLoader__.load({
       }
       const canvas = h('section', { className: 'lw-bot-canvas', 'data-layout': layout, 'data-layered': layered, 'aria-label': label },
         h('div', { className: 'lw-canvas-toolbar' },
+          categories.length > 1 && h('div', { className: 'lw-canvas-categories', role: 'group', 'aria-label': LW('内容类别') },
+            [null, ...categories].map(name => h('button', { key: name === null ? 'all' : 'category:' + name,
+              type: 'button', 'aria-pressed': selected === name, onClick: () => setCategory(name) }, name ?? LW('全部')))),
           addNode && Btn({ variant: 'add', size: 'xs', disabled: busy, onClick: () => addNode(null) }, LW('添加节点')),
           botLayoutLabels[layout] && h('span', { className: 'lw-canvas-layout' }, LW(botLayoutLabels[layout])),
           edges.length > 0 && h('div', { className: 'lw-canvas-legend', role: 'group', 'aria-label': LW('连线图例') },
@@ -3965,9 +4006,6 @@ window.__ModuleLoader__.load({
               h('i', { 'aria-hidden': true }), LW(label)))),
           Boolean(activeTasks) && h('span', { className: 'lw-canvas-progress', role: 'status' },
             activeTasks + LW(' 项任务正在整理，草稿随进度更新')),
-          categories.length > 1 && h('div', { className: 'lw-canvas-categories', role: 'group', 'aria-label': LW('内容类别') },
-            [null, ...categories].map(name => h('button', { key: name === null ? 'all' : 'category:' + name,
-              type: 'button', 'aria-pressed': selected === name, onClick: () => setCategory(name) }, name ?? LW('全部')))),
           h('div', { className: 'lw-canvas-controls', role: 'group', 'aria-label': LW('画布视图') },
             Btn({ variant: 'ghost', size: 'xs', disabled: camera.zoom <= 50, 'aria-label': LW('缩小画布'), onClick: () => zoomBy(-10) }, '−'),
             h('span', { 'aria-label': LW('当前缩放') }, camera.zoom + '%'),
@@ -4176,6 +4214,13 @@ window.__ModuleLoader__.load({
       const [boardExpanded, setBoardExpanded] = React.useState(Boolean(persisted.boardExpanded))
       const boardId = React.useId()
       const [editingBot, setEditingBot] = React.useState(false)
+      React.useEffect(() => {
+        const openInfo = ({ detail }) => {
+          if (detail?.workspaceId === workspaceId && detail.feature === feature) setEditingBot(true)
+        }
+        window.addEventListener(guideBotInfoEvent, openInfo)
+        return () => window.removeEventListener(guideBotInfoEvent, openInfo)
+      }, [workspaceId, feature])
       const [nodeEdit, setNodeEdit] = React.useState(null)
       const [linkDetail, setLinkDetail] = React.useState(null)
       const [draftText, setDraftText] = React.useState(() => persisted?.draft || '')
@@ -5141,7 +5186,8 @@ window.__ModuleLoader__.load({
     function historySessionsFor(workspaceId, catalog, sessions, excludedIds) {
       return sessionsFor(workspaceId, catalog, sessions, excludedIds).filter(row => !row.blank)
     }
-    const chatTitle = s => s.title?.trim() || (s.blank ? LW('新对话') : LW('未命名对话'))
+    const chatTitle = s => s.title?.trim() || (s.id.startsWith('weave-showcase-') ? LW('示范对话 · 科研闭环')
+      : s.blank ? LW('新对话') : LW('未命名对话'))
 
     const featureIcon = id => paths[id] ? id : 'bot'
     const fallbackFeatures = () => Object.entries(features).map(([id, label]) => ({
@@ -6928,12 +6974,21 @@ window.__ModuleLoader__.load({
         React.useEffect(() => {
           if (selected?.workspaceId) setExpanded(prev => ({ ...prev, [selected.workspaceId]: true }))
         }, [selected?.workspaceId])
+        React.useEffect(() => {
+          const create = () => {
+            setFlyout(null)
+            setDialog(previous => previous || { type: 'create', guided: true })
+          }
+          window.addEventListener(guideCreateEvent, create)
+          return () => window.removeEventListener(guideCreateEvent, create)
+        }, [])
         const q = filter?.trim().toLocaleLowerCase() || ''
         function close() { if (!busy) { setDialog(undefined); setErr('') } }
         function created(row) {
           close()
           setExpanded(prev => ({ ...prev, [row.workspaceId]: true }))
           startProjectChat(row)
+          if (dialog?.guided) window.dispatchEvent(new CustomEvent(guideCreatedEvent, { detail: row.workspaceId }))
         }
         const [flyout, setFlyout] = React.useState(null)
         const railRef = React.useRef(null)
@@ -7402,35 +7457,714 @@ window.__ModuleLoader__.load({
           }))
       }
 
-      function GettingStarted({ className = '' }) {
-        const [open, setOpen] = React.useState(false)
-        useStore(ctx.locale)
-        const t = key => ctx.locale.translate('settings.models', key)
-        const title = t('weaveGuide')
+      const guideClamp = (value, min, max) => Math.min(Math.max(value, min), Math.max(min, max))
+      const guideMargin = 12, guideHalf = 22, guideGap = 9
+      function guidePlacement(position, width, height) {
+        const safe = guideMargin + guideHalf
+        const x = guideClamp(position.x * width, safe, width - safe)
+        const y = guideClamp(position.y * height, safe, height - safe)
+        const offset = guideHalf + guideGap
+        const max = Math.min(336, width - 2 * guideMargin, height - 2 * guideMargin)
+        const spaces = [x - offset - guideMargin, width - x - offset - guideMargin,
+          height - y - offset - guideMargin, y - offset - guideMargin]
+        const side = spaces.findIndex(space => space >= max)
+        const direction = side === -1 ? spaces.indexOf(Math.max(...spaces)) : side
+        const size = Math.max(0, Math.min(max, spaces[direction]))
+        return { launcher: { left: x, top: y }, panel: { width: size, height: size,
+          left: direction === 0 ? x - offset - size : direction === 1 ? x + offset
+            : guideClamp(x - size / 2, guideMargin, width - size - guideMargin),
+          top: direction === 2 ? y + offset : direction === 3 ? y - offset - size
+            : guideClamp(y - size / 2, guideMargin, height - size - guideMargin) } }
+      }
+
+      function FloatingGuide({ open, label, labelLines, description, panelId, launcherRef, toggle, children }) {
+        const area = React.useRef(null)
+        const drag = React.useRef(null)
+        const suppress = React.useRef(false)
+        const [box, setBox] = React.useState(null)
+        const [position, setPosition] = React.useState(() => {
+          try {
+            const saved = JSON.parse(guideSaved(guidePositionKey))
+            if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) {
+              return { x: guideClamp(saved.x, 0, 1), y: guideClamp(saved.y, 0, 1) }
+            }
+          } catch {}
+          return { x: 1, y: 0 }
+        })
+        React.useLayoutEffect(() => {
+          const element = area.current
+          const measure = () => {
+            const width = element.clientWidth, height = element.clientHeight
+            setBox(previous => previous?.width === width && previous?.height === height ? previous : { width, height })
+          }
+          measure()
+          const observer = new ResizeObserver(measure)
+          observer.observe(element)
+          return () => observer.disconnect()
+        }, [])
+        const placement = box && guidePlacement(position, box.width, box.height)
+        function begin(event) {
+          if (event.button !== 0 || !placement || drag.current) return
+          const rect = area.current.getBoundingClientRect()
+          if (!rect.width || !rect.height) return
+          suppress.current = false
+          drag.current = { id: event.pointerId, startX: event.clientX, startY: event.clientY,
+            x: placement.launcher.left / box.width, y: placement.launcher.top / box.height,
+            width: rect.width, height: rect.height, latest: null }
+          event.currentTarget.setPointerCapture(event.pointerId)
+        }
+        function move(event) {
+          const state = drag.current
+          if (state?.id !== event.pointerId) return
+          const dx = event.clientX - state.startX, dy = event.clientY - state.startY
+          if (!state.latest && Math.hypot(dx, dy) < 5) return
+          state.latest = { x: guideClamp(state.x + dx / state.width, 0, 1), y: guideClamp(state.y + dy / state.height, 0, 1) }
+          setPosition(state.latest)
+        }
+        function end(event) {
+          const state = drag.current
+          if (state?.id !== event.pointerId) return
+          drag.current = null
+          if (state.latest) {
+            suppress.current = true
+            saveGuide(guidePositionKey, JSON.stringify(state.latest))
+          }
+        }
+        function moveWithKeys(event) {
+          const delta = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] }[event.key]
+          if (!delta || !placement || event.altKey || event.metaKey || event.ctrlKey) return
+          event.preventDefault()
+          event.stopPropagation()
+          const next = { x: guideClamp((placement.launcher.left + delta[0]) / box.width, 0, 1),
+            y: guideClamp((placement.launcher.top + delta[1]) / box.height, 0, 1) }
+          setPosition(next)
+          saveGuide(guidePositionKey, JSON.stringify(next))
+        }
+        return h('div', { className: 'lw-guide-float', ref: area },
+          placement && Btn({ className: 'lw-guide-launcher', ref: launcherRef, style: placement.launcher,
+            title: label, 'aria-label': label, 'aria-description': description, 'aria-expanded': open, 'aria-controls': open ? panelId : undefined,
+            onPointerDown: begin, onPointerMove: move, onPointerUp: end, onLostPointerCapture: end, onPointerCancel: end,
+            onKeyDown: moveWithKeys, onClick: event => {
+              if (suppress.current && event.detail > 0) { suppress.current = false; return }
+              toggle()
+            } }, h('span', { className: 'lw-guide-launch-text', 'aria-hidden': true },
+              ...labelLines.map(line => h('span', { key: line }, line)))),
+          placement && open && React.cloneElement(children, { style: placement.panel }))
+      }
+
+      const researchReviewDone = 6
+      const researchCluster = 7
+      const researchArchive = 8
+      const researchTourStart = 9
+      const researchGuideDone = 12
+      const advancedGuideLabels = copy => [copy('聚合', 'Group'), copy('归档', 'Archive'),
+        copy('项目工具', 'Project tools'), copy('助手设置', 'Assistant settings'), copy('Bot 设置', 'Bot settings')]
+      function guideSteps(labels, active, ariaLabel) {
+        return h('ol', { className: 'lw-start-guide-flow', 'aria-label': ariaLabel },
+          ...labels.map((label, i) => h('li', { key: label, 'aria-current': i === active ? 'step' : undefined },
+            (i < active ? '✓ ' : (i + 1) + ' ') + label)))
+      }
+      function readResearchGuide() {
+        try {
+          const value = JSON.parse(guideSaved(guideResearchKey))
+          if (typeof value?.workspaceId !== 'string' || !Number.isInteger(value.index) || value.index < 0 || value.index > researchGuideDone) return null
+          const watch = value.watch
+          return { workspaceId: value.workspaceId, index: value.index, viewed: value.viewed === true,
+            answered: !!watch && value.answered === true,
+            watch: typeof watch?.id === 'string' && Number.isInteger(watch.after) ? watch : null }
+        } catch { return null }
+      }
+
+      function ResearchDialogue({ copy, row, progress, save, back, finish }) {
+        const [phase, setPhase] = React.useState('')
+        const [busy, setBusy] = React.useState(false)
+        const [error, setError] = React.useState('')
+        const stages = [
+          ['notes', copy('笔记', 'Notes'), copy('样例证据', 'Sample evidence'),
+            copy('让笔记 Bot 收录一条证据', 'Ask a Notes Bot to save evidence'),
+            copy('在画布里打开数据卡，确认样例来源、评估日期和限制。', 'Open the data card and check its source, evaluation dates and limitations.'),
+            copy('我想用合成数据练习次日需求预测。本轮只整理证据，请分派给名为「样例证据」的笔记 Bot（没有就创建一个并保留给后续练习）。把第 1–13 天的需求 10、12、11、13、12、14、20、21、19、22、20、21、19 保存成笔记卡，标明是我提供的合成数据。第 1–6 天预热，第 7–13 天评估。完成后告诉我去哪查看，不用做实验。',
+              'I want to practise next-day demand forecasting with synthetic data. Delegate just the evidence step to a Notes Bot named “Sample evidence” (create and keep it for later rounds if needed). Save days 1–13 as a note: 10, 12, 11, 13, 12, 14, 20, 21, 19, 22, 20, 21, 19. Label it user-provided synthetic data. Days 1–6 are warm-up; days 7–13 are evaluation. Show me where to find the note. Do not run an experiment yet.')],
+          ['mindmap', copy('思维导图', 'Mind map'), copy('证据关系', 'Evidence map'),
+            copy('让思维导图 Bot 接过笔记', 'Hand the note to a Mind Map Bot'),
+            copy('点开导图中的节点，顺着来源回到笔记，区分观察与推断。', 'Open a map node and trace its source back to the note. Separate observation from inference.'),
+            copy('本轮只做证据关系。请把上一轮「样例证据」的真实笔记引用交给「证据关系」思维导图 Bot（需要时创建并保留）。用实际连线连接「第 7 天需求跃升」「移动平均可能滞后」「需要用同日误差比较」三个节点。标明观察和待验证推断的区别，把原有笔记作为来源。完成后告诉我去哪里看。',
+              'Delegate this round only to a retained Mind Map Bot named “Evidence map”, creating it if needed. Pass the actual “Sample evidence” note reference. Connect the day-7 demand jump, possible moving-average lag, and the need to compare errors on equal dates. Distinguish observations from untested inferences, cite the note, and show me where to inspect the map.')],
+          ['ideas', copy('点子', 'Ideas'), copy('预测假设', 'Forecast hypothesis'),
+            copy('让点子 Bot 提出可证伪假设', 'Turn a relationship into a falsifiable idea'),
+            copy('在点子画布检查假设是否写清比较对象和推翻条件。', 'Check that the idea names the baseline and says what would disprove it.'),
+            copy('请把导图里的「移动平均可能滞后」和它的来源交给「预测假设」点子 Bot（需要时创建并保留）。本轮只保存一个待验证假设：3 天移动平均的平均绝对误差低于「用最近一天预测」。写清若误差不低于基线则这组数据不支持假设；先不要跑实验。',
+              'Hand the map’s possible moving-average lag and its source to an Ideas Bot named “Forecast hypothesis” (create and keep it if needed). Save a single hypothesis: a 3-day moving average gives lower mean absolute error than the last-day baseline. If its error is not lower, this data does not support the hypothesis. Do not run the experiment yet.')],
+          ['goals', copy('目标', 'Goals'), copy('验证目标', 'Validation goal'),
+            copy('让目标 Bot 记录验收标准', 'Set acceptance criteria with a Goals Bot'),
+            copy('打开目标，检查评估范围、交付物和实验前提。', 'Open the goal and check the evaluation scope, deliverables and prerequisites.'),
+            copy('请引用上一轮待验证的点子，让「验证目标」目标 Bot（需要时创建并保留）保存一个验证目标。两个方法都预测第 7–13 天，每次只能用预测日期之前的数据；交付两种方法的平均绝对误差、逐日绝对误差图和结论。先记录验收标准，不运行实验。',
+              'Cite the previous idea and ask a retained Goals Bot named “Validation goal”, creating it if needed, to save the validation goal. Both methods forecast days 7–13 using only prior observations. Deliver both mean absolute errors, daily error charts and a conclusion. Save the acceptance criteria now; do not run the experiment.')],
+          ['engineering', copy('工程台', 'Workbench'), copy('预测对照', 'Forecast comparison'),
+            copy('让工程台 Bot 运行小型对照', 'Run a small comparison with a Workbench Bot'),
+            copy('在工程台打开真实运行，查看日志、MAE 和逐日误差曲线。', 'Open the actual run and inspect its logs, MAE and daily error curves.'),
+            copy('请把「验证目标」和「样例证据」交给「预测对照」工程台 Bot（需要时创建并保留），仅用该项目的合成数据实际跑一次滚动预测，比较最近一天和 3 天移动平均，登记真实配置、平均绝对误差和逐日可视化。不要联网或安装依赖；如果缺权限或环境，请在主对话问我，不要编造结果。',
+              'Delegate “Validation goal” and “Sample evidence” to a retained Workbench Bot named “Forecast comparison”, creating it if needed. Actually run a rolling backtest on this project’s synthetic data only. Compare last-day and 3-day average forecasts and record actual configuration, mean absolute error and a daily error chart. No network or new dependencies. Ask in project chat if permissions or runtime are missing; do not invent results.')],
+          ['review', copy('复盘', 'Review'), copy('验证目标', 'Validation goal'),
+            copy('用实验结果回改原有决定', 'Use the run to revise earlier decisions'),
+            copy('回到原来的点子和目标，查看这次实验究竟改变了哪些判断。', 'Reopen the original idea and goal to see which decisions the run changed.'),
+            copy('请先读取「预测对照」实际保存的运行结果。若结果还没保存，只告诉我缺什么，先不写结论。若已保存，请分派给原来的点子 Bot 和目标 Bot，用实验依据更新原有卡片，说明假设是否受支持、适用范围和下一步。请让思维导图 Bot 补上结果与原假设的关系，不发起新实验。',
+              'Read the actual saved “Forecast comparison” run first. If it is missing, tell me what is missing and do not write a conclusion. Otherwise, delegate updates to the original Ideas and Goals Bots. Cite the result and record whether it supports the hypothesis, its limitations and the next step. Have the Map Bot link the result to the original hypothesis. Do not start another experiment.')],
+          null,
+          ['cluster', copy('聚合', 'Group'), copy('练习·证据总览', 'Practice · Evidence overview'),
+            copy('把同范式、同职责的 Bot 聚合', 'Group Bots with the same paradigm and overlapping duties'),
+            copy('打开聚合画布，再点侧栏名称左侧的箭头查看来源 Bot。聚合是统一入口，成员的画布、对话和出处仍可单独打开。',
+              'Open the grouped canvas, then expand the arrow beside its sidebar name. Members keep their own canvas, chats, and sources.'),
+            copy('请只用本项目中专门为本轮建立的练习 Bot 演示聚合。查重后准备三个长期笔记 Bot「练习·证据总览」「练习·资料摘录」「练习·证据核对」，三者共同维护样例预测的证据资料。确认无进行中的任务后，把后两个聚到独立的「练习·证据总览」下，保留其身份、记录和来源。不要聚合其他 Bot，也不要删除内容。若名称冲突或权限不足，请先说明。',
+              'Demonstrate grouping using only dedicated practice Bots in this project. Check for duplicates and prepare three persistent Notes Bots named “Practice · Evidence overview”, “Practice · Source excerpts”, and “Practice · Evidence checks” to maintain the same forecasting evidence. Once no tasks are running, group the latter two under the independent overview. Preserve identity, history and sources. Do not group other Bots or delete anything. If names conflict or permissions are missing, stop and explain.')],
+          ['archive', copy('归档', 'Archive'), copy('练习·一次性核对', 'Practice · One-off check'),
+            copy('让临时 Bot 完成交付后自动归档', 'Let a temporary Bot archive after delivery'),
+            copy('打开归档后的 Bot 查看原成果。也可展开项目侧栏的「归档 Bot」，查看历史或在确认需要时恢复。归档不会删除记录。',
+              'Open the archived Bot to inspect its original delivery. You can also expand Archived Bots in the project sidebar to view history or restore it when needed. Archiving does not delete records.'),
+            copy('请用本项目的 13 天合成样例做一次性核对，不联网、不跑新实验。请新建独立临时笔记 Bot「练习·一次性核对」，分派它确认第 7–13 天共有几条评估记录并保存验收结果。不要为它建立独立对话、长期职责、定时任务或聚合关系。交付成功后让系统按真实条件自动归档；如果卡住，请说明原因，不要改动其他 Bot。',
+              'Do a one-off check on the project’s 13-day synthetic sample, with no network or new experiment. Create an independent temporary Notes Bot named “Practice · One-off check”, delegate counting the evaluation records on days 7–13, and save the accepted result. Do not give it a standalone conversation, recurring duty, schedule, or cluster membership. Let the product archive it only after successful delivery. If blocked, explain why and leave other Bots untouched.')],
+        ]
+        const active = stages[progress.index]
+        const watch = progress.watch
+        const session = currentSession()
+        const inChat = currentRow(session)?.workspaceId === row.workspaceId
+          && isProjectChat(session?.id) && !allBotSessionIds().has(session?.id)
+        const inRoundChat = inChat && (!watch || watch.id === session?.id)
+        React.useEffect(() => {
+          setPhase('')
+          if (!watch || progress.answered) return
+          let ref, off, disposed = false, last = ''
+          try { ref = ctx.sessions.retain(watch.id, { source: 'researchGuide' }) }
+          catch { setPhase('unavailable'); return }
+          Promise.resolve(ref.ready).then(() => {
+            if (disposed) return
+            const source = ref.binding?.eventSource
+            if (!source) { setPhase('unavailable'); return }
+            const sync = () => {
+              let next = 'ready'
+              for (const { event } of source.getSnapshot()?.entries ?? []) {
+                if (event.seq <= watch.after) continue
+                if (event.type === 'user/message' && event.data.source?.kind === 'user') next = 'sent'
+                else if (next === 'sent' && event.type === 'turn/end') {
+                  next = event.data.reason?.kind === 'completed' ? 'answered' : 'failed'
+                }
+              }
+              if (next !== last) {
+                last = next
+                setPhase(next)
+                if (next === 'answered') refresh().catch(() => {})
+              }
+            }
+            off = source.subscribe(sync)
+            sync()
+          }).catch(() => { if (!disposed) setPhase('unavailable') })
+          return () => { disposed = true; off?.(); ref.release() }
+        }, [watch, progress.answered])
+        function reopen(reset = true) {
+          if (watch && ctx.sessions.list.getSnapshot().byId[watch.id]
+              && currentRow(ctx.sessions.list.getSnapshot().byId[watch.id])?.workspaceId === row.workspaceId) {
+            return openChat(watch.id)
+          }
+          if (watch && reset) save({ ...progress, watch: null, answered: false, viewed: false })
+          openProjectChatSession(row)
+        }
+        async function prepare(insert) {
+          if (!active || !inChat || busy || session.running) return
+          setBusy(true)
+          setError('')
+          try {
+            await ctx.sessions.using(session.id, { source: 'researchGuide' }, async ref => {
+              await ref.ready
+              if (!isProjectChat(session.id) || currentRow()?.workspaceId !== row.workspaceId) return
+              const source = ref.binding?.eventSource
+              if (!source) throw Error(copy('暂时无法读取项目对话，请重试。', 'Cannot read project chat yet. Try again.'))
+              const after = source.getSnapshot()?.entries?.at(-1)?.event.seq ?? -1
+              const result = insert && ctx.conversation.input.requestDraftInitialization(ref.binding,
+                { prompt: active[5], whenDraftExists: 'keep' })
+              if (result === 'blocked') throw Error(copy('输入框正在提交，请稍后再试。', 'The composer is submitting. Try again.'))
+              save({ ...progress, answered: false, viewed: false,
+                watch: { id: session.id, after, inserted: insert && result !== 'preserved', preserved: result === 'preserved' } })
+              const scope = ctx.sessions.scope(session.id)
+              if (scope) ctx.conversation.input.for(scope).focus()
+            })
+          } catch (failure) { setError(failure.message) }
+          finally { setBusy(false) }
+        }
+        const review = active?.[0] === 'review'
+        const roster = row.features || []
+        const bots = roster.filter(bot => {
+          if (active?.[0] === 'archive') return bot.archived && bot.temporary
+          if (bot.archived) return false
+          if (active?.[0] === 'cluster') return bot.paradigm === 'notes' && roster.some(member => member.clusterParent === bot.id && !member.archived)
+          return review ? ['ideas', 'goals', 'mindmap'].includes(bot.paradigm) : bot.paradigm === active?.[0]
+        })
+        const viewedBot = ctx.layout.panelInfo.getSnapshot().activePanelId === pageKey && choice?.workspaceId === row.workspaceId
+          ? bots.find(bot => bot.id === choice.feature) : null
+        const output = viewedBot || bots.find(bot => bot.label === active?.[2]) || (bots.length === 1 ? bots[0] : null)
+        const readyForNext = phase === 'answered' || progress.answered
+        React.useEffect(() => {
+          if (readyForNext && (!progress.answered || viewedBot && !progress.viewed)) {
+            save({ ...progress, answered: true, viewed: progress.viewed || Boolean(viewedBot) })
+          }
+        }, [readyForNext, viewedBot?.id, progress])
+        const status = {
+          ready: watch?.preserved ? copy('保留了你已有的草稿。可参考上面的示例，自行编辑并发送。', 'Your draft was kept. Use the example above to edit and send it yourself.')
+            : watch?.inserted ? copy('提示词已填入项目输入框。你可以改写，再自己发送。', 'The prompt is in the project composer. Edit it and send it yourself.')
+              : copy('请在项目输入框自己输入并发送。', 'Type and send your own message in the project composer.'),
+          sent: copy('项目对话已收到这一轮。请在原对话处理提问或审批，等回应后查看产出。', 'Project chat received this round. Handle questions or approvals there, then inspect the output.'),
+          answered: copy('项目对话已回应。确认这一轮的产出后，再进入下一轮。需要补充时可以继续在同一对话发消息。', 'Project chat responded. Check the output before proceeding, or follow up in the same chat.'),
+          failed: copy('这一轮未正常结束。可返回项目对话查看原因，再重新准备提示词。', 'This round did not finish normally. Check project chat and prepare the prompt again.'),
+          unavailable: copy('原对话暂时不可用。返回项目对话重新准备。', 'The original chat is unavailable. Return to project chat to prepare again.'),
+        }[readyForNext ? 'answered' : phase]
+        const advanced = progress.index >= researchCluster
         return h(React.Fragment, null,
-          Btn({ variant: 'ghost', size: 'sm', className, 'aria-haspopup': 'dialog', onClick: () => setOpen(true) },
-            h(Icon, { name: 'list' }), title),
-          open && ReactDOM.createPortal(h(Dialog, { title, close: () => setOpen(false) },
-            h('div', { className: 'lw-form lw-first-model-guide' },
-              h('details', { open: true }, h('summary', null, t('weaveGuideModel')),
-                h('p', null, t('weaveFirstIntro')),
-                h('details', null, h('summary', null, t('weaveFirstKey')), h('p', null, t('weaveGuideKeyBody')))),
-              h('details', null, h('summary', null, t('weaveGuideProject')), h('p', null, t('weaveGuideProjectBody'))),
-              h('details', null, h('summary', null, t('weaveGuideChat')), h('p', null, t('weaveGuideChatBody'))),
-              h('div', { className: 'lw-actions lw-dialog-actions' },
-                Btn({ variant: 'primary', onClick: () => {
-                  setOpen(false)
-                  openSettingsRef?.('models')
-                } }, ctx.locale.getSnapshot().active.startsWith('zh') ? '模型与 API' : 'Models & API')))), document.body))
+          advanced ? guideSteps(advancedGuideLabels(copy), progress.index - researchCluster, copy('进阶带练步骤', 'Advanced walkthrough steps'))
+            : guideSteps(stages.slice(0, researchReviewDone).map(stage => stage[1]), progress.index, copy('科研快跑步骤', 'Research walkthrough steps')),
+          h('h2', { 'aria-live': 'polite' }, active?.[3] || copy('你已走完科研快跑', 'You finished the research walkthrough')),
+          active ? h(React.Fragment, null,
+            h('p', null, copy('在项目对话里发送这一轮的提示词。你可以用示例，也可以自己写。', 'Send this round’s prompt in project chat. Use the example or write your own.')),
+            h('p', { className: 'lw-start-guide-prompt', tabIndex: 0, 'aria-label': copy('本轮示例提示词', 'Example prompt for this round') }, active[5]),
+            h('p', null, active[4]),
+            status && h('p', { role: 'status' }, status),
+            readyForNext && !progress.viewed && h('p', null, copy('先打开这一轮的 Bot 查看产出。没有找到对应 Bot 或结果时，在项目对话继续跟进。',
+              'Open this round’s Bot to review its output. If the Bot or result is missing, follow up in project chat.')),
+            error && h('p', { role: 'alert' }, error),
+            h('div', { className: 'lw-actions lw-start-guide-actions' },
+              !inRoundChat && Btn({ size: 'sm', onClick: () => reopen() }, copy('返回本轮项目对话', 'Return to this project chat')),
+              inRoundChat && (!watch || phase === 'failed' || phase === 'unavailable') && [
+                Btn({ key: 'type', size: 'sm', disabled: busy || session?.running, onClick: () => prepare(false) }, copy('自己输入', 'Write my own')),
+                Btn({ key: 'fill', size: 'sm', variant: 'primary', disabled: busy || session?.running, onClick: () => prepare(true) }, copy('填入本轮提示词', 'Insert this prompt')),
+              ],
+              output && (phase === 'sent' || readyForNext) && Btn({ size: 'sm', onClick: () => { closeDrawer(); selectPage(row.workspaceId, output.id) } },
+                copy('打开「' + output.label + '」', 'Open “' + output.label + '”')),
+              watch && Btn({ size: 'sm', variant: 'primary', disabled: !readyForNext || !progress.viewed || (inChat && session.running),
+                onClick: () => { setPhase(''); save({ ...progress, index: progress.index + 1, watch: null, viewed: false, answered: false }); reopen(false) } },
+              progress.index + 1 === researchReviewDone ? copy('已查看，完成指引', 'Finish after reviewing')
+                : copy('已查看，进入下一轮', 'Continue after reviewing'))))
+            : h(React.Fragment, null,
+              h('p', null, copy('研究成果以项目里的真实记录为准。接下来可以练习聚合、归档，再看项目工具、助手设置和 Bot 设置。',
+                'Actual results are in the project records. Next, practise grouping and archiving, then explore project tools and assistant and Bot settings.')),
+              h('div', { className: 'lw-actions lw-start-guide-actions' },
+                Btn({ size: 'sm', variant: 'ghost', onClick: back }, copy('返回指引', 'Back to guide')),
+                Btn({ size: 'sm', onClick: () => { openProjectChatSession(row); finish() } }, copy('回到项目对话', 'Go to project chat')),
+                Btn({ size: 'sm', variant: 'primary', onClick: () => {
+                  save({ ...progress, index: researchCluster, watch: null, viewed: false, answered: false })
+                  reopen(false)
+                } }, copy('开始进阶带练', 'Start the advanced walkthrough')))))
+      }
+
+      function ResearchGuideTour({ copy, row, progress, save, back, finish }) {
+        const step = progress.index - researchTourStart
+        const session = currentSession()
+        const inChat = currentRow(session)?.workspaceId === row.workspaceId && isProjectChat(session?.id)
+          && !allBotSessionIds().has(session?.id)
+        const features = (row.features || []).filter(bot => bot.id !== 'chat' && !bot.archived)
+        const currentBot = ctx.layout.panelInfo.getSnapshot().activePanelId === pageKey && choice?.workspaceId === row.workspaceId
+          ? features.find(bot => bot.id === choice.feature) : null
+        const bot = currentBot || features.find(item => item.paradigm === 'notes') || features[0]
+        React.useEffect(() => {
+          if (progress.viewed || step > 2) return
+          const isVisible = element => element?.getClientRects().length > 0
+          const looked = () => {
+            if (step === 0 && inChat) {
+              return isVisible(document.querySelector(`[data-sidebar-right-session="${CSS.escape(session.id)}"][data-sidebar-right-open]`))
+            }
+            if (step === 1) return isVisible(document.querySelector('.lw-ap-dialog[open]'))
+            if (step === 2 && currentBot) {
+              const profile = document.querySelector('.lw-bot-sheet')
+              return isVisible(profile) && profile.querySelector('.lw-bot-sheet-name')?.textContent === currentBot.label
+            }
+            return false
+          }
+          const check = () => { if (looked()) save({ ...progress, viewed: true }) }
+          check()
+          const observer = new MutationObserver(check)
+          observer.observe(document.body, { childList: true, subtree: true, attributes: true,
+            attributeFilter: ['open', 'hidden', 'data-sidebar-right-open', 'data-state'] })
+          return () => observer.disconnect()
+        }, [step, progress, inChat, session?.id, currentBot?.id, currentBot?.label])
+        function openTools() {
+          if (!inChat || currentSession()?.id !== session.id) return
+          try {
+            ctx.sidebarRight.openTabIn(session.id, 'guide')
+            ctx.sidebarRight.actionsFor?.(session.id)?.setExpanded?.(session.id, true)
+          } catch (error) { notice(error.message) }
+        }
+        const title = [
+          copy('查看项目对话里的工具', 'Explore tools in project chat'),
+          copy('看看全局助手怎么配置', 'Explore global assistant settings'),
+          copy('打开一个 Bot 的设置', 'Open a Bot’s settings'),
+          copy('进阶带练已完成', 'Advanced walkthrough complete'),
+        ][step]
+        const explanation = [
+          copy('打开项目对话右上角的「工具」，找到空间存储、项目文件变更和 Git。旁边的「项目任务」可回查 Bot 分派。如果指引挡住工具，可先收起，回来还能继续。',
+            'Open Tools at the top right of project chat to find Project Storage, File Changes, and Git. Project Tasks tracks Bot assignments. If the guide overlaps the tools, collapse it and reopen it when ready.'),
+          copy('打开点击助手头像时出现的设置面板，看看头像、助手资料和「人设与记忆」在哪里。这一步只看，不用保存。',
+            'Open the same settings panel as clicking the assistant avatar. Find the avatar, profile, and persona and memory controls. Explore without saving.'),
+          copy('打开一个 Bot，再点画布上方的 Bot 名称，查看「职责与关键词」和模型继承配置。无需修改现有设置。',
+            'Open a Bot, then select its name above the canvas to inspect responsibilities, keywords, and model inheritance. No settings need to change.'),
+          copy('你已经体验了聚合与归档，也找到了项目工具、全局助手设置和单个 Bot 的设置入口。',
+            'You have tried grouping and archiving and located project tools, global assistant settings, and individual Bot settings.'),
+        ][step]
+        return h(React.Fragment, null,
+          guideSteps(advancedGuideLabels(copy), progress.index - researchCluster, copy('进阶带练步骤', 'Advanced walkthrough steps')),
+          h('h2', { 'aria-live': 'polite' }, title),
+          h('p', null, explanation),
+          step < 3 && progress.viewed && h('p', { role: 'status' }, copy('已打开。看完后回到指引继续。', 'Opened. Return to the guide when you are ready.')),
+          h('div', { className: 'lw-actions lw-start-guide-actions' },
+            Btn({ size: 'sm', variant: 'ghost', onClick: back }, copy('返回指引', 'Back to guide')),
+            step === 0 && (inChat
+              ? Btn({ size: 'sm', onClick: openTools }, copy('打开项目工具', 'Open project tools'))
+              : Btn({ size: 'sm', onClick: () => openProjectChatSession(row) }, copy('先打开项目对话', 'Open project chat first'))),
+            step === 1 && Btn({ size: 'sm', onClick: () => window.dispatchEvent(new CustomEvent(openProfileEvent)) }, copy('打开助手头像设置', 'Open assistant avatar settings')),
+            step === 2 && bot && (currentBot
+              ? Btn({ size: 'sm', onClick: () => window.dispatchEvent(new CustomEvent(guideBotInfoEvent, {
+                detail: { workspaceId: row.workspaceId, feature: currentBot.id },
+              })) }, copy('打开 Bot 设置', 'Open Bot settings'))
+              : Btn({ size: 'sm', onClick: () => { closeDrawer(); selectPage(row.workspaceId, bot.id) } },
+                copy('打开「' + bot.label + '」', 'Open “' + bot.label + '”'))),
+            step < 3 && Btn({ size: 'sm', variant: 'primary', disabled: !progress.viewed,
+              onClick: () => save({ ...progress, index: progress.index + 1, watch: null, viewed: false }) },
+              step === 2 ? copy('已查看，完成进阶', 'Finish after reviewing') : copy('已查看，下一项', 'Continue after reviewing')),
+            step === 3 && Btn({ size: 'sm', variant: 'primary', onClick: () => { openProjectChatSession(row); finish() } },
+              copy('回到项目对话', 'Go to project chat'))))
+      }
+
+      function GettingStartedPanel() {
+        const [open, setOpen] = React.useState(false)
+        const [mode, setMode] = React.useState('start')
+        const [step, setStep] = React.useState(0)
+        const [workspaceId, setWorkspaceId] = React.useState(null)
+        const [research, setResearch] = React.useState(readResearchGuide)
+        const [assistantDraft, setAssistantDraft] = React.useState(null)
+        const [watch, setWatch] = React.useState(null)
+        const [busy, setBusy] = React.useState(false)
+        const [error, setError] = React.useState('')
+        const launcherRef = React.useRef(null)
+        const panelRef = React.useRef(null)
+        const panelId = React.useId()
+        const heading = React.useId()
+        const revision = useNav()
+        const sessions = useStore(ctx.sessions.list)
+        const workspaces = useStore(ctx.workspaces.list)
+        const layout = useStore(ctx.layout.panelInfo)
+        const locale = useStore(ctx.locale)
+        const copy = (zh, en) => locale.active.startsWith('zh') ? zh : en
+        const saveResearch = value => {
+          setResearch(value)
+          saveGuide(guideResearchKey, JSON.stringify(value))
+        }
+        function openResearch() {
+          setMode('research')
+          setError('')
+          setAssistantDraft(null)
+          setWatch(null)
+          setWorkspaceId(research?.workspaceId || null)
+          setStep(research ? 2 : 0)
+        }
+        const t = key => ctx.locale.translate('settings.models', key)
+        const project = rows.find(row => row.workspaceId === workspaceId && row.scope !== 'global')
+        const viewed = layout.activePanelId === pageKey
+          ? rows.find(row => row.workspaceId === choice?.workspaceId) : currentRow()
+        const session = currentSession()
+        const assistantSessionId = isAssistantOpen(layout.activePanelId, session) ? session.id : null
+        const createdProject = assistantDraft?.projectId && rows.find(row => row.scope === assistantDraft.projectId)
+        const createPrompt = copy('请帮我新建一个名为「我的练习项目」的项目。', 'Please create a project named “My practice project”.')
+        const inProjectChat = project && currentRow(session)?.workspaceId === project.workspaceId
+          && isProjectChat(session?.id)
+        const example = copy('请用一句话解释项目聊天和全局助手各适合做什么。',
+          'In one sentence, explain when to use project chat and the global assistant.')
+        const close = () => {
+          setOpen(false)
+          if (mode === 'basics' && step === 3) { setMode('start'); setStep(0); setWorkspaceId(null); setWatch(null) }
+          launcherRef.current?.focus({ preventScroll: true })
+        }
+        const showGuide = () => {
+          saveGuide(guideSeenKey, '1')
+          setOpen(true)
+          requestAnimationFrame(() => panelRef.current?.focus({ preventScroll: true }))
+        }
+        const go = next => { setError(''); setAssistantDraft(null); setStep(next) }
+        const openGuideProject = row => {
+          setWorkspaceId(row.workspaceId)
+          openProjectChatSession(row)
+          go(2)
+        }
+        React.useEffect(() => {
+          if (mode === 'research' && step === 2 && project && research?.workspaceId !== workspaceId) {
+            saveResearch({ workspaceId, index: 0, watch: null })
+          }
+        }, [mode, step, project?.workspaceId, research?.workspaceId, workspaceId])
+        React.useEffect(() => {
+          const created = event => {
+            setWorkspaceId(event.detail)
+            setWatch(null)
+            go(2)
+          }
+          window.addEventListener(guideOpenEvent, showGuide)
+          window.addEventListener(guideCreatedEvent, created)
+          return () => {
+            window.removeEventListener(guideOpenEvent, showGuide)
+            window.removeEventListener(guideCreatedEvent, created)
+          }
+        }, [])
+        React.useEffect(() => {
+          const global = globalRow()
+          if (open || !global || guideSaved(guideSeenKey) || layout.activePanelId !== welcomeKey
+              || sessions.phase !== 'ready' || workspaces.phase !== 'ready' || rows.some(row => row.scope !== 'global' && !row.showcase)
+              || historySessionsFor(global.workspaceId, workspaces, sessions).length) return
+          const offer = () => {
+            if (guideSaved(guideSeenKey) || document.querySelector('dialog[open],[data-lw-model-setup-pending]')) return
+            saveGuide(guideSeenKey, '1')
+            setOpen(true)
+          }
+          const observer = new MutationObserver(offer)
+          const timer = setTimeout(offer, 250)
+          observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] })
+          return () => { clearTimeout(timer); observer.disconnect() }
+        }, [open, revision, layout.activePanelId, sessions, workspaces])
+        const preparingAssistant = assistantDraft?.opening === true
+        React.useEffect(() => {
+          if (!open || step !== 1 || !assistantSessionId || !preparingAssistant) return
+          let cancelled = false
+          ctx.sessions.using(assistantSessionId, { source: 'gettingStarted' }, async ref => {
+            await ref.ready
+            if (cancelled || currentSession()?.id !== assistantSessionId) return
+            const after = ref.binding?.eventSource?.getSnapshot()?.entries?.at(-1)?.event.seq ?? -1
+            const result = ctx.conversation.input.requestDraftInitialization(ref.binding,
+              { prompt: createPrompt, whenDraftExists: 'keep' })
+            if (result === 'blocked') {
+              setAssistantDraft(null)
+              setError(copy('输入框正在提交，请稍后再试。', 'The message is being submitted. Try again shortly.'))
+              return
+            }
+            setAssistantDraft({ id: assistantSessionId, after, preserved: result === 'preserved' })
+            const scope = ctx.sessions.scope(assistantSessionId)
+            if (scope) ctx.conversation.input.for(scope).focus()
+          }).catch(() => {
+            if (cancelled) return
+            setAssistantDraft(null)
+            setError(copy('暂时无法填入创建提示词，你也可以手动创建。', 'Could not insert the prompt. You can still create a project manually.'))
+          })
+          return () => { cancelled = true }
+        }, [open, step, assistantSessionId, preparingAssistant, createPrompt])
+        const newProjectFromAssistant = assistantDraft?.projectId
+        const watchedAssistant = assistantDraft?.id
+        const assistantBaseline = assistantDraft?.after
+        React.useEffect(() => {
+          if (step !== 1 || !watchedAssistant || newProjectFromAssistant) return
+          let disposed = false, off, ref
+          try { ref = ctx.sessions.retain(watchedAssistant, { source: 'gettingStarted' }) } catch { return }
+          Promise.resolve(ref.ready).then(() => {
+            const source = ref.binding?.eventSource
+            if (disposed || !source) return
+            let lastSeq = assistantBaseline, sent = false
+            const calls = new Set()
+            const sync = () => {
+              for (const { event } of source.getSnapshot()?.entries ?? []) {
+                if (event.seq <= lastSeq) continue
+                lastSeq = event.seq
+                if (event.type === 'user/message' && event.data.source?.kind === 'user') {
+                  if (!sent) {
+                    sent = true
+                    setAssistantDraft(previous => previous?.id === watchedAssistant ? { ...previous, sent: true } : previous)
+                  }
+                  calls.clear()
+                } else if (sent && event.type === 'tool/call' && event.data.name === 'labweave_project_create') {
+                  calls.add(event.data.callId)
+                } else if (event.type === 'tool/result') {
+                  const message = event.data.message
+                  if (!calls.delete(message?.toolCallId) || message.isError) continue
+                  const result = message.content?.filter(part => part.type === 'text').map(part => part.text).join('\n')
+                  let id
+                  try { id = JSON.parse(result).id } catch { continue }
+                  if (typeof id !== 'string' || !id.startsWith('proj_')) continue
+                  setAssistantDraft(previous => previous?.id === watchedAssistant ? { ...previous, projectId: id } : previous)
+                  refresh().catch(() => {})
+                  return
+                }
+              }
+            }
+            off = source.subscribe(sync)
+            sync()
+          }).catch(() => {})
+          return () => { disposed = true; off?.(); ref.release() }
+        }, [step, watchedAssistant, assistantBaseline, newProjectFromAssistant])
+        React.useEffect(() => {
+          if (!open || mode !== 'basics' || step !== 2 || !watch) return
+          let disposed = false, off, ref
+          try { ref = ctx.sessions.retain(watch.id, { source: 'gettingStarted' }) } catch { return }
+          Promise.resolve(ref.ready).then(() => {
+            const source = ref.binding?.eventSource
+            if (disposed || !source) return
+            const sync = () => {
+              if (source.getSnapshot()?.entries?.some(({ event }) =>
+                event.seq > watch.after && event.type === 'user/message' && event.data.source.kind === 'user')) {
+                setWatch(null)
+                setStep(3)
+              }
+            }
+            off = source.subscribe(sync)
+            sync()
+          }).catch(() => {})
+          return () => { disposed = true; off?.(); ref.release() }
+        }, [open, mode, step, watch])
+
+        async function fillExample() {
+          if (!inProjectChat || busy) return
+          const id = session.id
+          setBusy(true)
+          setError('')
+          try {
+            await ctx.sessions.using(id, { source: 'gettingStarted' }, async ref => {
+              await ref.ready
+              if (!isProjectChat(id) || currentRow()?.workspaceId !== workspaceId) return
+              const after = ref.binding?.eventSource?.getSnapshot()?.entries?.at(-1)?.event.seq ?? -1
+              const result = ctx.conversation.input.requestDraftInitialization(ref.binding,
+                { prompt: example, whenDraftExists: 'keep' })
+              if (result === 'blocked') throw Error(copy('输入框正在提交，请稍后再试。', 'The message is being submitted. Try again shortly.'))
+              setWatch({ id, after, preserved: result === 'preserved' })
+              const scope = ctx.sessions.scope(id)
+              if (scope) ctx.conversation.input.for(scope).focus()
+            })
+          } catch (failure) {
+            setError(failure.message || copy('暂时无法填入示例。', 'Could not insert the example.'))
+          } finally { setBusy(false) }
+        }
+        function openAssistantForCreation() {
+          setError('')
+          if (watchedAssistant) return openChat(watchedAssistant)
+          const row = globalRow()
+          if (!row) {
+            setError(copy('暂时无法打开助手，你也可以手动创建。', 'The assistant is not available. You can still create a project manually.'))
+            return
+          }
+          setAssistantDraft({ opening: true })
+          if (assistantSessionId) return
+          initialNavigation = true
+          closeDrawer()
+          forgetPage()
+          nav.startSession(row.workspaceId)
+          changed()
+        }
+        const title = t('weaveGuide')
+        const stepTitle = [t('weaveGuideModel'), t('weaveGuideProject'), t('weaveGuideChat'),
+          copy('指引完成', 'Guide complete')][step]
+        const draftReady = inProjectChat && watch?.id === session.id
+        const description = [
+          mode === 'research'
+            ? copy('科研快跑会使用真实的项目对话和 Bot。请先在「模型与 API」配置可用模型，已经配置好就继续。',
+              'The walkthrough uses actual project chat and Bots. Connect a model in Models & API, or continue if one is already available.')
+            : copy('在「模型与 API」里选择供应商并保存密钥。已配置好或暂时没有密钥，都可以继续。',
+            'Choose a provider and save your key in Models & API. You can continue if you already have a model or want to set it up later.'),
+          createdProject ? copy('助手已创建「' + createdProject.name + '」。打开项目，继续下一步。',
+            'The assistant created “' + createdProject.name + '”. Open it to continue.')
+            : newProjectFromAssistant ? copy('项目已创建，正在同步到侧栏。', 'The project is ready and syncing to the sidebar.')
+              : preparingAssistant ? copy('正在打开助手并准备提示词…', 'Opening the assistant and preparing the prompt…')
+                : assistantDraft?.sent ? copy('消息已发送。创建成功后，可从这里打开项目。', 'Message sent. You can open the project here once it is created.')
+                  : assistantDraft?.preserved ? copy('已保留你的草稿。你可以参考下面的提示词，修改后自己发送。',
+                    'Your draft was kept. Use the example below to edit it and send when ready.')
+                    : watchedAssistant ? copy('提示词已填入助手输入框。你可以改项目名，再点发送。',
+                      'The prompt is in the assistant composer. Edit the project name, then select Send.')
+                      : mode === 'research'
+                        ? copy('建议新建一个练习项目。可以给助手发创建提示词，也可以手动填写表单。',
+                          'A separate practice project is recommended. Prompt the assistant to create it or fill in the project form.')
+                        : copy('让助手根据提示词创建，或自己填写表单。手动创建不需要配置模型。',
+                        'Ask the assistant to create a project or fill in the form yourself. Manual creation does not need a model.'),
+          !project ? copy('请返回上一步选择一个项目。', 'Go back and select a project.')
+            : !inProjectChat ? copy('先打开所选项目的聊天。', 'Open chat for the selected project first.')
+              : draftReady ? watch.preserved
+                ? copy('已保留你原来的草稿。编辑后，用输入框的发送按钮提交。', 'Your draft was kept. Edit it, then use Send in the composer.')
+                : copy('示例已填入输入框。你可以修改内容，再点击发送。', 'The example is in the composer. Edit it if you like, then select Send.')
+                : copy('把示例填入真实输入框。你可以修改它，再决定何时发送。', 'Put an example into the real composer, edit it, and send it when you are ready.'),
+          copy('已提交一条项目消息。以后可以在所选项目的聊天中继续。', 'You submitted a project message. Continue anytime from its project chat.'),
+        ][step]
+        return ReactDOM.createPortal(h(FloatingGuide, { open, label: title, panelId, launcherRef,
+          labelLines: copy(['使用', '指引'], ['Guide']),
+          description: copy('可拖动，也可以用方向键移动。', 'Drag or use the arrow keys to move.'),
+          toggle: open ? close : showGuide },
+          open && h('section', { className: 'lw-start-guide', id: panelId, 'aria-labelledby': heading,
+          ref: panelRef, tabIndex: -1, onKeyDown: event => {
+            if (event.key === 'Escape') { event.stopPropagation(); close() }
+          } },
+          h('div', { className: 'lw-start-guide-header' },
+            h('span', { id: heading }, title),
+            mode === 'basics' && h('span', { 'aria-label': copy('当前步骤', 'Current step') }, Math.min(step + 1, 3) + ' / 3'),
+            h('button', { type: 'button', className: 'lw-dialog-close', 'aria-label': copy('关闭使用指引', 'Close guide'),
+              onClick: close }, h(Icon, { name: 'close' }))),
+          mode === 'start' && h(React.Fragment, null,
+            h('h2', null, copy('在 Weave 跑完一次小研究', 'Run a small study in Weave')),
+            h('p', null, copy('每轮发一条提示词，再看一个 Bot 的产出。用内置样例跑完研究闭环，再练聚合、归档和查看项目工具与设置。需要可用模型。',
+              'Send one prompt at a time and inspect a Bot’s output. Run a sample research loop, then practise grouping and archiving and explore project tools and settings. A model is required.')),
+            h('div', { className: 'lw-start-guide-options' },
+              Btn({ variant: 'primary', onClick: openResearch }, h(Icon, { name: 'list' }),
+                research?.index === researchGuideDone ? copy('回看科研快跑', 'Review the research walkthrough')
+                  : research?.index >= researchReviewDone ? copy('继续进阶带练', 'Resume the advanced walkthrough')
+                  : research ? copy('继续科研快跑', 'Resume the research walkthrough') : copy('开始科研快跑', 'Start the research walkthrough')),
+              Btn({ onClick: () => { void openShowcase(close) } }, copy('打开示范项目', 'Open example project')),
+              Btn({ variant: 'ghost', onClick: () => { setMode('basics'); setWorkspaceId(null); setWatch(null); go(0) } },
+                copy('配置模型与新建项目', 'Connect a model and create a project')))),
+          mode === 'research' && step === 2 && (project
+            ? research?.workspaceId === workspaceId && h(research.index >= researchTourStart ? ResearchGuideTour : ResearchDialogue, {
+              copy, row: project, progress: research, save: saveResearch,
+              back: () => setMode('start'), finish: () => { setMode('start'); close() } })
+            : h(React.Fragment, null,
+              h('p', { role: 'status' }, copy('暂时找不到原练习项目。', 'The original practice project is not available.')),
+              Btn({ size: 'sm', onClick: () => go(1) }, copy('选择练习项目', 'Choose a practice project')))),
+          (mode === 'basics' || mode === 'research' && step < 2) && h(React.Fragment, null,
+          h('div', { className: 'lw-start-guide-progress', 'aria-hidden': true },
+            ...[0, 1, 2].map(index => h('span', { key: index, 'data-reached': index <= step ? '' : undefined }))),
+          h('h2', { 'aria-live': 'polite' }, stepTitle),
+          h('p', { role: 'status' }, description),
+          error && h('p', { role: 'alert' }, error),
+          step === 1 && assistantDraft?.preserved && !assistantDraft.sent && h('p', null, createPrompt),
+          step === 1 && h('div', { className: 'lw-start-guide-options' },
+            createdProject && Btn({ variant: 'primary', size: 'sm', onClick: () => openGuideProject(createdProject) },
+              h(Icon, { name: 'chat' }), copy('打开刚创建的项目', 'Open the new project')),
+            !newProjectFromAssistant && (!watchedAssistant || watchedAssistant !== assistantSessionId) &&
+              Btn({ size: 'sm', disabled: preparingAssistant, onClick: openAssistantForCreation },
+                h(Icon, { name: 'chat' }), watchedAssistant ? copy('返回助手对话', 'Return to assistant')
+                  : copy('让助手创建', 'Ask the assistant')),
+            !newProjectFromAssistant && Btn({ size: 'sm', onClick: () =>
+              window.dispatchEvent(new Event(guideCreateEvent)) },
+              h(Icon, { name: 'plus' }), copy('手动创建项目', 'Create project manually'))),
+          h('div', { className: 'lw-actions lw-start-guide-actions' },
+            step === 0 && Btn({ variant: 'ghost', size: 'sm', onClick: () => setMode('start') }, copy('返回指引', 'Back to guide')),
+            step > 0 && step < 3 && Btn({ variant: 'ghost', size: 'sm', disabled: busy, onClick: () => {
+              setWatch(null)
+              go(step - 1)
+            } }, copy('上一步', 'Back')),
+            step === 0 && [
+              Btn({ key: 'settings', size: 'sm', onClick: () => openSettingsRef?.('models') }, copy('模型与 API', 'Models & API')),
+              Btn({ key: 'next', variant: 'primary', size: 'sm', onClick: () => go(1) }, copy('继续', 'Continue')),
+            ],
+            step === 1 && viewed && viewed.scope !== 'global' && viewed !== createdProject &&
+              Btn({ size: 'sm', onClick: () => openGuideProject(viewed) }, copy('使用当前项目', 'Use current project')),
+            step === 2 && project && (!inProjectChat
+              ? Btn({ variant: 'primary', size: 'sm', onClick: () => openProjectChatSession(project) }, copy('打开项目聊天', 'Open project chat'))
+              : !draftReady && Btn({ variant: 'primary', size: 'sm', disabled: busy, onClick: fillExample }, copy('填入示例', 'Insert example'))),
+            step === 3 && Btn({ variant: 'primary', size: 'sm', onClick: close }, copy('完成', 'Done')))))), document.body)
       }
 
       slot('main', { key: welcomeKey }, function Welcome() {
+        const locale = useStore(ctx.locale)
         const hour = new Date().getHours()
         const greeting = hour < 12 ? LW('早上好') : hour < 18 ? LW('下午好') : LW('晚上好')
         return h('main', { className: 'lw-welcome' },
-          h(GettingStarted, { className: 'lw-welcome-guide' }),
-          h(BrandMark, { size: 96 }), h('h1', null, greeting))
+          h(BrandMark, { size: 96 }), h('h1', null, greeting),
+          Btn({ size: 'sm', onClick: () => { void openShowcase() } },
+            locale.active.startsWith('zh') ? '打开示范项目' : 'Open example project'))
       })
+      async function openShowcase(onOpened) {
+        try {
+          const row = rows.find(item => item.showcase) || await api('showcase', {})
+          if (!rows.some(item => item.workspaceId === row.workspaceId)) await refresh()
+          if (row.showcaseSessionId) openChat(row.showcaseSessionId)
+          else openProjectChatSession(row)
+          closeDrawer()
+          onOpened?.()
+        } catch (error) { notice(error.message) }
+      }
       slot('main', { key: pageKey }, () => {
         useNav()
         const activePanes = (splitPanes.length ? splitPanes : (choice ? [choice] : []))
@@ -7921,7 +8655,7 @@ window.__ModuleLoader__.load({
         if (!sid) return null
         if (isGlobal) {
           if (!row || panel.activePanelId != null) return null
-          if (current.blank) return h(GettingStarted)
+          if (current.blank) return null
           return h(AssistantIdentity, { row, active: true })
         }
         return h('div', { className: 'lw-corner-wrap lw-project-corner' },
@@ -8646,6 +9380,7 @@ window.__ModuleLoader__.load({
         return h(React.Fragment, null,
           h(ModelMenuNativeBack),
           h(CompletionToasts),
+          h(GettingStartedPanel),
           splitPortal,
           error && h(Dialog, { title: LW('工作区'), close: () => setError('') }, h('p', { role: 'alert' }, error),
             Btn({ variant: 'secondary', onClick: () => setError('') }, LW('关闭'))),

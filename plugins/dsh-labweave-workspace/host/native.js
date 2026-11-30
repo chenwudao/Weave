@@ -58,6 +58,37 @@ export async function registerNative(ctx, port, token) {
   const refreshGlobalProfile = () => call('assistant-profile', {})
     .then(value => { if (value && typeof value.name === 'string') globalProfile = value; return value })
     .catch(() => null)
+  async function importShowcaseChat(native, fixture) {
+    if (!fixture || registry.archivedSessionIds.includes(fixture.id) || native.sessionIds.includes(fixture.id)) return
+    if (!await ctx.sessionPersistence.stat(fixture.id)) {
+      // Import a curated transcript through the pinned native session service.
+      // No prompt is submitted and there is no API/model request on install.
+      const session = ctx.sessions.prepare(fixture.id, { meta: { cwd: native.path } })
+      const events = []
+      const append = (type, data, surfaceOp) => events.push({ type, data, seq: events.length,
+        time: session.header.createdAt + events.length, ...(surfaceOp && { surfaceOp }) })
+      for (const [i, { id, prompt, reply }] of fixture.turns.entries()) {
+        const turn = i + 1, step = 1
+        const content = text => [{ type: 'text', text }]
+        append('turn/start', { turn })
+        append('step/start', { turn, step })
+        append('user/message', { id, role: 'user', source: { kind: 'user' }, content: content(prompt) }, 'append')
+        append('assistant/message', { turn, step, stream: [], message: {
+          id: id + '-reply', role: 'assistant', source: { kind: 'model', provider: 'weave-showcase', model: '示范记录' },
+          content: content(reply),
+        } }, 'append')
+        append('step/end', { turn, step })
+        append('turn/end', { turn, reason: { kind: 'completed' } })
+      }
+      const handle = await ctx.sessionPersistence.create(session.header)
+      try {
+        await handle.append(events)
+      } finally {
+        await handle.close()
+      }
+    }
+    await native.attachSession(fixture.id)
+  }
   async function synchronize() {
     const catalog = await call('catalog')
     const scheduled = await Promise.resolve().then(() => ctx.schedule.catalog()).catch(() => [])
@@ -80,7 +111,11 @@ export async function registerNative(ctx, port, token) {
       const title = item.scope === 'global' ? 'default-workspace'
         : item.name === 'default-workspace' ? 'default-workspace (项目)' : item.name
       if (native.title !== title) await native.setTitle(title)
+      if (item.showcase && !native.sessionIds.some(id => id.startsWith('weave-showcase-'))) {
+        await importShowcaseChat(native, await call('showcase'))
+      }
       next.push({ workspaceId: native.id, scope: item.scope, name: item.name,
+        ...(item.showcase && { showcase: true, showcaseSessionId: native.sessionIds.find(id => id.startsWith('weave-showcase-')) }),
         ...(item.scope === 'global' ? {
           tagline: item.tagline || '',
           hasCustomAvatar: Boolean(item.hasCustomAvatar),
@@ -140,6 +175,13 @@ export async function registerNative(ctx, port, token) {
     return result
   })
   ownerRoute('catalog', ['GET'], sync)
+  ownerRoute('showcase', ['POST'], async () => {
+    await call('showcase', { install: true })
+    const catalog = await refreshAfterWrite()
+    const row = catalog.find(item => item.showcase)
+    if (!row) throw failure('示范项目当前不可用。', 503)
+    return row
+  })
   ownerRoute('project-file-changes', ['POST'], ({ sessionId, includeFinding }) => {
     const workspace = sessionWorkspace(registry, sessionId)
     if (!rows.some(row => row.workspaceId === workspace.id && row.scope !== 'global')) {

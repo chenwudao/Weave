@@ -23,6 +23,7 @@ import project_plugins
 import research_api
 import research_mcp
 import session_cleanup
+import showcase
 import tasks
 import workspace
 
@@ -45,7 +46,8 @@ def catalog():
         "path": str(global_directory()),
         **assistant_profile.summary_for_catalog(),
     }]
-    for item in saved.get("state", {}).get("projects", []):
+    for item in sorted(saved.get("state", {}).get("projects", []),
+                       key=lambda entry: entry["id"] != showcase.ID):
         identity = item["id"]
         if not re.fullmatch(r"proj_[A-Za-z0-9_-]{1,120}", identity):
             continue
@@ -59,6 +61,7 @@ def catalog():
         rows.append({
             "scope": identity,
             "name": item["name"],
+            **({"showcase": True} if identity == showcase.ID and item.get("showcase") else {}),
             "path": str(path),
             "features": [{**{k:f.get(k) for k in ("id","label","builtin","shared","hint","symbol","keywords","botSessionId","paradigm","layout","extension","temporary","archived","clusterParent")},
                           "assignments":assigned.get(f["id"],[]),
@@ -304,6 +307,8 @@ def dispatch(route, data):
         return records()
     if route == "catalog":
         return catalog()
+    if route == "showcase":
+        return showcase.install() if data.get("install") is True else showcase.session()
     if route == "bot-conversation-activity":
         scopes = data.get("projects")
         if not isinstance(scopes, list) or any(

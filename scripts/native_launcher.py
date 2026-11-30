@@ -178,6 +178,9 @@ def native_services(port=8770, *, home=None, configured=True, background=True, t
                         raise RuntimeError(f"本机端口 {port} 已被占用。") from exc
             prune_deleted_sessions(home)
             prepare_profile(home)
+            if configured and background:
+                # Source-controlled sample only. Never import this machine's user sessions.
+                native_web.showcase.install()
             with native_web.server() as backend:
                 thread = threading.Thread(target=backend.serve_forever, daemon=True)
                 thread.start()
