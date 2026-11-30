@@ -80,9 +80,13 @@ export function registerProjectFileActivity(ctx, { caller, call }) {
         if (fileTools.has(name) && (!target || !inside(root, target) || relative(root, target).split(sep).includes('.git'))) return
         const before = fileSnapshot(root, target)
         if (!before) return
-        const run = { root, workspace, session: session.id, owner: delegated?.parentId || session.id, before, target }
+        const run = { root, workspace, session: session.id, owner: delegated?.parentId || session.id, before, target, delegated, name }
         const siblings = active.get(root) || new Set()
         for (const other of siblings) {
+          if (run.session !== other.session) {
+            if (!other.target) other.executionOverlap = true
+            if (!target) run.executionOverlap = true
+          }
           if (run.owner === other.owner) continue
           // A broad command scan cannot attribute edits from an overlapping chat.
           if (!other.target) other.overlap = true
@@ -98,6 +102,16 @@ export function registerProjectFileActivity(ctx, { caller, call }) {
     const run = calls.get(key)
     if (!run) return
     calls.delete(key)
+    const command = ['bash', 'powershell', 'pwsh'].includes(run.name)
+    const message = event.data.message
+    const text = message?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n') || ''
+    const exit = /\[exit code:\s*(-?\d+)\]\s*$/i.exec(text)
+    const failed = message?.isError === true || (exit && Number(exit[1]) !== 0)
+    if (command && run.delegated?.executionOutputs && failed) {
+      run.delegated.executionIssue = /windows-acl temp grant materialization failed/i.test(text)
+        ? 'Windows 沙盒无法为运行临时目录授予写权限，命令未启动。'
+        : '工程 Bot 的命令执行失败，请查看该分派的执行过程和错误信息。'
+    }
     const siblings = active.get(run.root)
     siblings?.delete(run)
     if (!siblings?.size) active.delete(run.root)
@@ -112,6 +126,15 @@ export function registerProjectFileActivity(ctx, { caller, call }) {
       }
       for (const path of run.before.keys()) {
         if (!after.has(path)) files.push({ path, action: 'removed' })
+      }
+      if (run.delegated?.executionOutputs) {
+        const successfulCommand = !run.executionOverlap && command
+          && message?.isError === false && !failed
+        for (const file of files) {
+          if (!file.path.startsWith('outputs/')) continue
+          if (successfulCommand && file.action !== 'removed') run.delegated.executionOutputs.add(file.path)
+          else run.delegated.executionOutputs.delete(file.path)
+        }
       }
       if (files.length) void call('project-flow', { workspace: run.workspace, action: 'file-change',
         sessionId: run.owner, messageId: session.id + '/' + event.seq, files: files.slice(0, 100) }).catch(() => {})

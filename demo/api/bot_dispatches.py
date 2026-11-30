@@ -71,14 +71,32 @@ def start(project, parent, jobs):
             raise workspace.WorkspaceError(400, "无效的项目规则版本。")
         acceptance = workspace.text(job.get("acceptance"), 1600)
         public_task = workspace.text(job.get("publicTask"), 1000)
-        pending.append((identity, fid, task, request, dependencies, version, acceptance, public_task))
+        retry = job.get("retryOf")
+        if retry is not None and (not isinstance(retry, str) or not IDENTITY.fullmatch(retry)):
+            raise workspace.WorkspaceError(400, "无效的原任务引用。")
+        pending.append((identity, fid, task, request, dependencies, version, acceptance, public_task,
+                        retry, job.get("requiresExecution") is True, workspace.text(job.get("workKey"), 100)))
     with closing(workspace.database()) as db, db:
         _ensure(db)
         db.execute("BEGIN IMMEDIATE")
         if db.execute("SELECT 1 FROM projects WHERE id=?", (project,)).fetchone() is None:
             raise workspace.WorkspaceError(404, "项目不存在。")
         current_version = project_flow.current_version(db, project)
-        for identity, fid, task, request, dependencies, version, acceptance, public_task in pending:
+        for identity, fid, task, request, dependencies, version, acceptance, public_task, retry, requires_execution, work_key in pending:
+            if retry and not db.execute("""SELECT 1 FROM labweave_bot_dispatches
+                    WHERE project=? AND id=? AND parent_session=? AND feature=?
+                      AND status NOT IN ('queued','running','completed')""", (project, retry, parent, fid)).fetchone():
+                raise workspace.WorkspaceError(409, "原任务不属于本对话的同一 Bot，或尚不具备重试条件。")
+            if request and work_key and db.execute("""SELECT 1 FROM labweave_project_flow
+                WHERE project=? AND kind='task' AND event_key LIKE '%:queued'
+                  AND json_extract(payload,'$.sessionId')=? AND json_extract(payload,'$.requestId')=?
+                  AND json_extract(payload,'$.workKey')=?
+                  AND json_extract(payload,'$.taskId') NOT IN (?,?)
+                  AND NOT EXISTS (SELECT 1 FROM labweave_project_flow newer
+                    WHERE newer.project=labweave_project_flow.project AND newer.kind='task'
+                      AND json_extract(newer.payload,'$.retryOf')=json_extract(labweave_project_flow.payload,'$.taskId'))
+                LIMIT 1""", (project, parent, request, work_key, identity, retry or "")).fetchone():
+                raise workspace.WorkspaceError(409, "这项交付已分派，请复用原任务。")
             if version is not None and version != current_version:
                 raise workspace.WorkspaceError(409, "项目规则有更新，请同步后重新分派。")
             if request and db.execute("""SELECT 1 FROM labweave_project_flow
@@ -109,7 +127,10 @@ def start(project, parent, jobs):
                                 {"taskId": identity, "requestId": request, "sessionId": parent,
                                  "botId": fid, "status": "queued", "text": public_task or task[:1000],
                                  **({"publicTask": public_task} if public_task else {}),
-                                 **({"acceptance": acceptance} if acceptance else {})})
+                                 **({"acceptance": acceptance} if acceptance else {}),
+                                 **({"workKey": work_key} if work_key else {}),
+                                 **({"retryOf": retry} if retry else {}),
+                                 **({"requiresExecution": True} if requires_execution else {})})
     return {"accepted": True}
 
 
@@ -133,6 +154,11 @@ def update(project, identity, status, result):
             status = "needs_follow_up"
             detail = "项目规则已更新，请核对阶段成果并重新分派。"
             result = {**result, "recordId": ""}
+        if status == "completed" and not result.get("execution") and db.execute("""SELECT 1 FROM labweave_project_flow
+                WHERE project=? AND event_key=? AND json_extract(payload,'$.requiresExecution')=1""",
+                (project, identity + ":queued")).fetchone():
+            status, detail = "needs_follow_up", "缺少本次运行的可核验交付。"
+            result = {**result, "recordId": ""}
         if status == "running":
             changed = db.execute("""UPDATE labweave_bot_dispatches SET status=?,updated_at=?
                 WHERE project=? AND id=? AND status='queued'""", (status, _time(), project, identity))
@@ -151,7 +177,8 @@ def update(project, identity, status, result):
             project_flow.append(db, project, identity + ":" + status, "task",
                                 {"taskId": identity, "sessionId": parent, "botId": fid, "status": status,
                                  "text": workspace.text(result.get("answer"), 1400) or detail,
-                                 "recordId": workspace.text(result.get("recordId"), 160)})
+                                 "recordId": workspace.text(result.get("recordId"), 160),
+                                 **({"execution": result["execution"]} if status == "completed" and result.get("execution") else {})})
         else:
             existing = db.execute("""SELECT status,detail FROM labweave_bot_dispatches
                 WHERE project=? AND id=?""", (project, identity)).fetchone()
@@ -303,12 +330,17 @@ def promote_drafts(project, identity, parent, selection=None, *, final=None):
     with closing(workspace.database()) as db:
         _ensure(db)
         original = _publication_input(db, project, identity, parent)
+        requires_execution = db.execute("""SELECT 1 FROM labweave_project_flow
+            WHERE project=? AND event_key=? AND json_extract(payload,'$.requiresExecution')=1""",
+                                         (project, identity + ":queued")).fetchone()
     job, rows, link = original
     feature, bot, status, previous_record, title, answer, _ = job
     if status == "completed":
         published = _published_result(project, identity, feature, previous_record)
         if published:
             return published
+    if requires_execution and not (final or {}).get("execution"):
+        raise workspace.WorkspaceError(409, "工程任务须通过实际运行验收后才能发布正式交付。")
     permitted = {"queued", "running"} if final is not None else {"needs_follow_up"}
     if status not in permitted or previous_record:
         raise workspace.WorkspaceError(409, "当前任务状态无法发布草稿。")
@@ -325,6 +357,10 @@ def promote_drafts(project, identity, parent, selection=None, *, final=None):
     if summary_id not in drafts:
         raise workspace.WorkspaceError(409, "这次分派没有可发布的交付汇总。")
     summary = drafts[summary_id]
+    execution = (final or {}).get("execution")
+    if execution:
+        files = {item["path"]: item for item in [*summary.get("outputFiles", []), *execution["files"]]}
+        summary["outputFiles"] = list(files.values())
     summary["text"] = workspace.text((final or {}).get("answer"), 16000) or answer or summary["text"]
     summary["title"] = workspace.text((final or {}).get("title"), 200) or title or summary["title"]
     # Accept a card key or the full ID returned by the draft tool, scoped to this dispatch.
@@ -408,7 +444,8 @@ def promote_drafts(project, identity, parent, selection=None, *, final=None):
                    (mapping[summary_id], summary["title"], summary["text"], _time(), project, identity))
         project_flow.append(db, project, identity + ":completed", "task",
                             {"taskId": identity, "sessionId": parent, "botId": feature, "status": "completed",
-                             "recordId": mapping[summary_id], "text": summary["text"][:1400]})
+                             "recordId": mapping[summary_id], "text": summary["text"][:1400],
+                             **({"execution": final["execution"]} if final and final.get("execution") else {})})
         project_flow.record_change(db, project, feature, {**summary, "id": mapping[summary_id],
                                    "taskId": identity, "status": "completed"}, "saved")
 
@@ -704,6 +741,13 @@ def view(project, *, summary=False, identity=None):
                 raise workspace.WorkspaceError(404, "没有找到该项目的 Bot 任务。")
             link = db.execute("""SELECT request_id,dependencies FROM labweave_bot_dispatch_links
                 WHERE project=? AND dispatch=?""", (project, identity)).fetchone()
+            details = {}
+            for key, payload in db.execute("""SELECT event_key,payload FROM labweave_project_flow
+                    WHERE project=? AND event_key IN (?,?)""",
+                                           (project, identity + ":queued", identity + ":completed")):
+                fields = ("retryOf", "requiresExecution", "workKey") if key.endswith(":queued") else ("execution",)
+                event = json.loads(payload)
+                details.update({field: event[field] for field in fields if field in event})
         ids = [row[0]] if identity is not None else [task[0] for task in rows]
         summaries = {}
         if ids:
@@ -716,7 +760,7 @@ def view(project, *, summary=False, identity=None):
         return {"activeCount": active, "tasks": []}
     bots = {bot["id"]: bot for bot in features.list_features(project, project)}
     if identity is not None:
-        return _present(row, bots) | {"publicTask": summaries.get(identity, "")} | (
+        return _present(row, bots) | {"publicTask": summaries.get(identity, "")} | details | (
             {"requestId": link[0], "dependsOn": json.loads(link[1])} if link else {})
     return {"activeCount": active, "tasks": [_present(row, bots) | {"publicTask": summaries.get(row[0], "")}
                                              for row in rows]}

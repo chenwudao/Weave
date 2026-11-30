@@ -1,5 +1,6 @@
 """Run the pinned DSH Web and its private LabWeave business service together."""
 from contextlib import contextmanager
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -140,6 +141,13 @@ def native_env(home, backend, configured):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DSH_", "DEEPSEEK_", "LABWEAVE_BRIDGE", "LABWEAVE_DSH_WEB_HOME"))
            and k.upper() not in strip_keys}
     env.update(DSH_HOME=str(home), LABWEAVE_BRIDGE_PORT=str(backend.server_port), LABWEAVE_BRIDGE_TOKEN=backend.token)
+    if os.name == "nt" and env.get("LOCALAPPDATA"):
+        # Keep native sandbox scratch files in the current user's local app data.
+        # The runtime still grants write access to each command's own scratch directory.
+        profile_key = sha256(os.fsencode(os.path.normcase(home.resolve()))).hexdigest()[:16]
+        scratch = Path(env["LOCALAPPDATA"]) / "LabWeave" / "runtime-temp" / profile_key
+        scratch.mkdir(parents=True, exist_ok=True)
+        env.update(TEMP=str(scratch), TMP=str(scratch))
     if configured:
         for k, v in model_config.configured_env_vars().items():
             if v:

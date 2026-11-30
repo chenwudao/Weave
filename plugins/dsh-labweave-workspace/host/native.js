@@ -572,6 +572,14 @@ export async function registerNative(ctx, port, token) {
           return result.text
         })
         const experiment = tool.name === 'experiment_record'
+        if (experiment && delegated?.executionOutputs && args.status === 'completed') {
+          const artifacts = args.parameters?.artifacts
+          const expected = delegated.expectedOutputs || []
+          if (!Array.isArray(artifacts) || !artifacts.some(path => delegated.executionOutputs.has(path)) ||
+              !expected.every(path => delegated.executionOutputs.has(path) && artifacts.includes(path))) {
+            throw failure('完成记录须引用本次工程 Bot 实际成功生成的结果文件。', 409)
+          }
+        }
         const invoke = () => call('tool', { workspace, tool: tool.name,
           args: experiment && delegated ? { ...args, taskId: delegated.childId } : args,
           ...(experiment && { featureId: source?.id, sessionId: exec.agent.session.id }) }, exec.signal)
@@ -598,6 +606,18 @@ export async function registerNative(ctx, port, token) {
             throw error
           }
         } else result = await invoke()
+        if (experiment && delegated?.resolveExecution && args.status === 'completed') {
+          const run = JSON.parse(result.text)
+          const receipt = await call('project', { workspace, action: 'bot/execution_receipt',
+            args: { featureId: delegated.bot.id, taskId: delegated.childId, paths: [...delegated.executionOutputs] } }, exec.signal)
+          if (receipt?.runId === run.id) {
+            const metrics = Object.entries(run.metrics || {}).filter(([, value]) => typeof value === 'number')
+              .slice(0, 12).map(([name, value]) => name + ' = ' + value)
+            delegated.executionCommitted = true
+            delegated.resolveExecution({ stopReason: 'completed', execution: receipt,
+              structured: { title: run.name, answer: [run.name, ...metrics].join(' · '), outcome: 'completed' } })
+          }
+        }
         if (row.scope !== 'global' && ['memory_write', 'memory_update'].includes(tool.name)) {
           const memory = JSON.parse(result.text)
           if (['rule', 'decision'].includes(memory.category) && memory.content) {

@@ -50,7 +50,15 @@ async function run() {
         const guide = local.getByRole('dialog', {name:'配置模型 API'})
         await guide.getByRole('button', {name:'稍后配置'}).click()
         await guide.waitFor({state:'hidden'})
-        await local.getByRole('button', {name:'模型与 API',exact:true}).click()
+        const entry = local.getByRole('button', { name: '使用指引', exact: true })
+        await entry.click()
+        const onboarding = local.getByRole('dialog', { name: '使用指引', exact: true })
+        await onboarding.getByText('创建第一个项目', { exact: true }).click()
+        await onboarding.getByText(/点击左侧「工作区」旁的加号/).waitFor()
+        await local.keyboard.press('Escape')
+        await onboarding.waitFor({ state: 'hidden' })
+        await entry.click()
+        await onboarding.getByRole('button', { name: '模型与 API', exact: true }).click()
         await local.locator('[data-shortcut-modal="settings"]').waitFor()
       } finally { await guest.close() }
     }

@@ -292,6 +292,38 @@ class NativeWorkspaceTests(unittest.TestCase):
         self.assertNotIn("上一版本", remaining["elements"])
         self.assertNotIn("parentId", remaining)
 
+    def test_execution_receipt_requires_matching_run_and_fresh_output(self):
+        project, _ = self.projects
+        bot = features.create_feature(project, "核算工程台", paradigm="engineering")["feature"]["id"]
+        first, retry = ("weave-bot-run-" + ch * 32 for ch in ("c", "d"))
+        def call(route, **args):
+            return web.dispatch(route, {"workspace": self.records[project], **args})
+        def start(identity, **extra):
+            return call("bot-dispatch-start", parentSessionId="chat", jobs=[{
+                "id": identity, "featureId": bot, "task": "LoRA 核算", "requiresExecution": True, **extra}])
+        def receipt(task, paths):
+            return call("project", action="bot/execution_receipt", args={"featureId": bot, "taskId": task, "paths": paths})
+        start(first)
+        state = call("bot-dispatch-update", id=first, status="completed", result={"answer": "脚本已保存"})
+        self.assertEqual(state["status"], "needs_follow_up")
+        start(retry, retryOf=first)
+        relative = "outputs/result.csv"
+        path = web.projects.folder(project) / relative
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("parameters\n8192\n", encoding="utf-8")
+        args = {"name": "参数核算", "status": "completed", "taskId": retry, "parameters": {"artifacts": [relative]}}
+        run = json.loads(call("tool", tool="experiment_record", featureId=bot, sessionId=retry, args=args)["text"])
+        self.assertIsNone(receipt(first, [relative]))
+        self.assertIsNone(receipt(retry, ["outputs/old.csv"]))
+        verified = receipt(retry, [relative])
+        self.assertEqual(verified["runId"], run["id"])
+        call("bot-dispatch-update", id=retry, status="completed", result={"execution": verified})
+        detail = call("project", action="bot_dispatch_detail", args={"id": retry})
+        self.assertEqual(detail["execution"]["runId"], run["id"])
+        self.assertEqual(detail["retryOf"], first)
+        path.unlink()
+        self.assertIsNone(receipt(retry, [relative]))
+
     def test_saved_review_reads_only_current_linked_records(self):
         project, other = self.projects
         one = features.create_feature(project, "摘录", paradigm="notes")["feature"]["id"]

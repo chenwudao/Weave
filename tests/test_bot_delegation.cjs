@@ -47,6 +47,9 @@ test('one batch reserves isolated Bot workers and only archives completed assign
         tracked.push({ route, ...data })
         return { id: 'draft-card' }
       }
+      if (data.action === 'bot/execution_receipt') return {
+        runId: 'run-8192', files: [{ path: 'outputs/result.csv', id: 'generated_result' }],
+      }
       assert.equal(route, 'project')
       archived.push(data.args)
       return { id: 'saved-note' }
@@ -130,5 +133,69 @@ test('one batch reserves isolated Bot workers and only archives completed assign
   assert.match(launches.at(-1).spec.prompt[0].text, /saved-note/)
   launches.at(-1).finish({stopReason: 'completed', structured: {title:'复核', answer:'已核对', outcome:'completed'}})
   assert.equal(JSON.parse(await review)[0].status, 'needs_follow_up')
+
+  request = { requestId: 'actual-run', results: new Map() }
+  const run = { featureId: bots[1].id, task: '实际计算参数并写出 CSV', requiresExecution: true }
+  mode = 'read-only'
+  assert.equal(JSON.parse(await dispatch(run))[0].status, 'blocked')
+  mode = 'workspace-write'
+  const scriptOnly = dispatch(run)
+  await new Promise(resolve => setImmediate(resolve))
+  launches.at(-1).finish({ stopReason: 'completed', structured: { title: '核算', answer: '脚本已保存', outcome: 'completed' } })
+  const incomplete = JSON.parse(await scriptOnly)[0]
+  assert.equal(incomplete.status, 'needs_follow_up')
+  assert.equal(incomplete.recordId, undefined)
+  const rerun = dispatch({ ...run, requiresExecution: undefined, retryOf: incomplete.childSessionId })
+  await new Promise(resolve => setImmediate(resolve))
+  const worker = { session: { header: { id: launches.at(-1).spec.childId } } }
+  assert.equal(guard({ agent: worker, name: 'pwsh' }), undefined)
+  assert.ok(guard({ agent: notes, name: 'pwsh' }))
+  delegation.binding(worker).executionOutputs.add('outputs/result.csv')
+  launches.at(-1).finish({ stopReason: 'completed', structured: { title: '核算', answer: '得到 8192', outcome: 'completed' } })
+  const verifiedRun = JSON.parse(await rerun)[0]
+  assert.equal(verifiedRun.status, 'completed')
+  assert.equal(verifiedRun.execution.runId, 'run-8192')
+  assert.equal(verifiedRun.files[0].path, 'outputs/result.csv')
+
+  const countBeforeDuplicate = launches.length
+  assert.equal(JSON.parse(await dispatch(run))[0].status, 'blocked')
+  assert.equal(launches.length, countBeforeDuplicate)
+  const fast = dispatch({ ...run, workKey: 'fresh-check', finishOnReceipt: true, expectedOutputs: ['outputs/result.csv'] })
+  await new Promise(resolve => setImmediate(resolve))
+  const fastWorker = { session: { header: { id: launches.at(-1).spec.childId } } }
+  const job = delegation.binding(fastWorker)
+  assert.match(guard({ agent: fastWorker, name: 'labweave_experiment_record', arguments: { status: 'running' } }), /一次登记/)
+  job.executionOutputs.add('outputs/unrelated.csv')
+  assert.equal(guard({ agent: fastWorker, name: 'pwsh' }), undefined)
+  job.executionOutputs.add('outputs/result.csv')
+  assert.match(guard({ agent: fastWorker, name: 'pwsh' }), /约定结果/)
+  assert.equal(guard({ agent: fastWorker, name: 'read' }), undefined)
+  assert.equal(guard({ agent: fastWorker, name: 'labweave_experiment_record', arguments: { status: 'completed' } }), undefined)
+  job.resolveExecution({ stopReason: 'completed',
+    execution: { runId: 'run-fast', files: [{ id: 'generated_fast', path: 'outputs/result.csv' }] },
+    structured: { title: '核算', answer: '8192', outcome: 'completed' } })
+  const immediate = JSON.parse(await fast)[0]
+  assert.equal(immediate.status, 'completed')
+  assert.equal(immediate.execution.runId, 'run-fast')
+
+  const third = { id: 'synthesis', label: '综合分析', paradigm: 'ideas', layout: 'reasoning' }
+  bots.push(third)
+  request = { requestId: 'two-prerequisites', decision: { handoffs: bots.slice(0, 2)
+    .map(bot => ({ from: bot.id, to: third.id })) }, results: new Map() }
+  request.results.set('first-evidence', { childSessionId: 'first-evidence', featureId: bots[0].id,
+    status: 'completed', policyVersion: 1, recordId: 'first-note' })
+  const synthesis = { featureId: third.id, task: '综合两条正式记录', workKey: 'synthesis' }
+  const countBeforeGate = launches.length
+  assert.equal(JSON.parse(await dispatch(synthesis))[0].status, 'blocked')
+  assert.equal(launches.length, countBeforeGate)
+  request.results.set('second-evidence', { childSessionId: 'second-evidence', featureId: bots[1].id,
+    status: 'completed', policyVersion: 1, recordId: 'second-note' })
+  const dependent = dispatch(synthesis)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(tracked.filter(item => item.route === 'bot-dispatch-start').at(-1).jobs[0].dependsOn,
+    ['first-evidence', 'second-evidence'])
+  launches.at(-1).finish({ stopReason: 'completed', structured: { title: '综合', answer: '复核完毕',
+    outcome: 'completed', sources: [{ recordId: 'first-note' }, { recordId: 'second-note' }] } })
+  assert.equal(JSON.parse(await dependent)[0].status, 'completed')
 
 })

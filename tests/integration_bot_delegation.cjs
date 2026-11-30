@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const { chromium } = require('playwright')
 
 async function main() {
-  const { url, releaseUrl, groupId, memberId } = JSON.parse(fs.readFileSync(0, 'utf8'))
+  const { url, releaseUrl, groupId, memberId, executionOnly } = JSON.parse(fs.readFileSync(0, 'utf8'))
   const channel = process.env.PLAYWRIGHT_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chromium')
   const browser = await chromium.launch({ channel, headless: true })
   try {
@@ -22,6 +22,18 @@ async function main() {
     const input = chat.locator('[contenteditable=true]').last()
     if (!await input.waitFor({ timeout: 8000 }).then(() => true, () => false)) {
       await nav.getByRole('button', { name: '在分派验收项目中新建对话', exact: true }).click()
+    }
+    if (executionOnly) {
+      await chat.getByText('工作区内修改', { exact: true }).waitFor()
+      await input.fill('请工程台实际运行 LoRA 参数核算并保存结果。WEAVE_EXECUTION_RECEIPT')
+      await chat.getByRole('button', { name: '发送消息', exact: true }).click()
+      try {
+        await chat.getByText('工程 Bot 已运行并交付 8192', { exact: true }).waitFor({ timeout: 195000 })
+      } catch (error) {
+        console.error('工程验收现场', (await chat.innerText()).slice(-1400))
+        throw error
+      }
+      return
     }
     await input.fill('上次结论是什么？WEAVE_LOOKUP_PROBE')
     await chat.getByRole('button', { name: '发送消息', exact: true }).click()
