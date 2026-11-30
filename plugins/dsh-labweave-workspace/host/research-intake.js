@@ -41,7 +41,8 @@ Valid blocker IDs: ${[...questions.keys()].join(', ')}.
 - For project creation include creation:{kind,name}; kind must be one of named_only, confirm, start. A create-only example is {"mode":"MANAGE","research":false,"workflow":"within_scope","creation":{"kind":"named_only","name":"Research topic"}}. Use named_only when the user requested only creation, confirm when the user asks to begin but the first action is ambiguous (include question), or start when first work is authorized (include authorization, an exact quote from the latest request). Keep the supplied subject or person in the name. If direction and depth are delegated, start with one low-cost step.
 - For an exploratory consultation that can be answered with one example, use MANAGE and reply=example. For a small verifiable sample, use EXECUTE and reply=example. A literature sample defaults to two papers if no count was given. Omit reply for specified complete deliveries, status, settings and accepted continuations.
 - If allowDirectAnswer is true, MANAGE may include directAnswer for a brief self-contained definition, arithmetic result, or summary of provided text that requires no tools or project lookup.
-- For one listed Bot reviewing another's saved work, include handoffs:[{"from":"upstream ID","to":"reviewer ID"}]. Use only roster IDs and preserve known dependencies after clarification.
+- For a listed Bot whose work depends on another listed Bot's saved result, include one handoffs edge per prerequisite, including each source of a comparison or synthesis. Return handoffs:[{"from":"upstream ID","to":"reviewer ID"}]. Use only roster IDs and preserve known dependencies after clarification.
+- For one self-contained write or execution request that a single existing Bot can deliver with known inputs and acceptance, include singleDelivery with that Bot ID from the roster. Omit it when more work, review, or a user decision is needed.
 - Set research=true when the task needs substantive research judgment. This flag does not authorize new work.
 Example ready: {"mode":"EXECUTE","research":true,"workflow":"within_scope"}.
 Example blocked: {"mode":"CLARIFY","research":true,"workflow":"within_scope","blocker":{"id":"claim_or_source","question":"哪篇论文的表 2 需要核对？请提供标题、DOI 或原文链接。"}}.`
@@ -120,7 +121,9 @@ function parseDecision(text, { interactive, forceExecution, routing, reuseExisti
     const botIds = new Set((routing || []).map(bot => bot.id))
     const handoffs = mode === 'EXECUTE' && Array.isArray(value.handoffs) ? value.handoffs.filter(edge =>
       edge && edge.from !== edge.to && botIds.has(edge.from) && botIds.has(edge.to)) : []
-    return { mode, research, creation, missing, ...(handoffs.length && { handoffs }), ...(directAnswer && directAnswer.length <= 1600 && { directAnswer }), ...(exampleFirst && { exampleFirst }),
+    const singleDelivery = mode === 'EXECUTE' && !creation && !handoffs.length &&
+      routing?.some(bot => bot.id === value.singleDelivery && !bot.archived) ? value.singleDelivery : undefined
+    return { mode, research, creation, missing, ...(singleDelivery && { singleDelivery }), ...(handoffs.length && { handoffs }), ...(directAnswer && directAnswer.length <= 1600 && { directAnswer }), ...(exampleFirst && { exampleFirst }),
       ...(covered && { coveredBy: value.coveredBy }) }
   } catch { return invalidFormat }
 }

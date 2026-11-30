@@ -177,6 +177,8 @@ def project_action(scope, data):
         return project_sources.list_directory(scope, args.get("sourceId"), args.get("path"))
     if action == "sources/read":
         return project_sources.read_file(scope, args)
+    if action == "bot/execution_receipt":
+        return bot_activity.execution_receipt(scope, args)
     if action in ("bot/experiments", "bot/experiment", "bot/artifact", "bot/experiment_dismiss"):
         return bot_activity.view(scope, action, args)
     if action == "navigation":

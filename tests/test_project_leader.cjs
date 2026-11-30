@@ -116,6 +116,22 @@ test('example-first chats keep the example in the current conversation and relea
       assert.match(guard({ agent, name }), /先在本条回复中给出示例/)
     }
 
+    if (role === 'project') {
+      decision = { mode: 'EXECUTE', research: false }
+      await turn(81, '执行一次 LoRA 参数核算并汇报')
+      const current = state(agent)
+      current.results.set('engine', { status: 'completed', recordId: 'accepted', finishOnReceipt: true,
+        bot: '工程台', answer: 'LoRA 参数总量 8192',
+        execution: { runId: 'execution-1', files: [{ id: 'generated_result', path: 'outputs/result.json' }] } })
+      ctx.agents = { currentInitiator: () => agent }
+      const chunks = []
+      for await (const chunk of hooks.get('llm/stream')({ sessionId: role }, () => assert.fail('unexpected model call'))) chunks.push(chunk)
+      const text = chunks.find(chunk => chunk.type === 'text-delta').text
+      assert.match(text, /8192/)
+      assert.match(text, /outputs\/result.json/)
+      assert.match(text, /execution-1/)
+    }
+
     const offer = '要我按你的模板整理所有任务的数据吗？'
     history.push({ role: 'assistant', content: [{ type: 'text', text: '示例内容'.repeat(400) + offer }] })
     decision = { mode: 'EXECUTE', research: true }

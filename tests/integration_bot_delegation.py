@@ -1,5 +1,8 @@
 """Exercise parallel project Bot delegation through the pinned Web runtime."""
+from contextlib import contextmanager
 import http.server
+import os
+import shutil
 import json
 import shlex
 import subprocess
@@ -8,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import tempfile
 import threading
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -22,6 +26,27 @@ LEGACY_ACCEPTANCE = ("再次调用 labweave_feature_entries(feat_546dd22dceb5e62
                      "每条含可验证的 DOI/arXiv 链接（用 labweave_paper_lookup 核验过）。")
 XRD_HISTORY = (f"基于第一阶段调研（记录 {XRD_RECORD}，含卡键："
                f"lit-xrd-dl-2020（DOI {XRD_DOI}，深度学习 XRD 相识别）、lit-xrd-supervised-2023）梳理证据。")
+
+
+@contextmanager
+def test_directory():
+    base = Path(tempfile.gettempdir()).resolve()
+    if os.name != "nt" or "--execution-only" not in sys.argv:
+        with TemporaryDirectory(prefix="weave-delegation-", dir=base, ignore_cleanup_errors=True) as directory:
+            yield Path(directory)
+        return
+
+    # A real workspace inherits its parent's ACL. Python's private temp directories
+    # block the sandbox's restricted process from reaching an otherwise writable project.
+    base = (Path(os.environ["LOCALAPPDATA"]) / "LabWeave" / "test-workspaces").resolve()
+    base.mkdir(parents=True, exist_ok=True)
+    directory = base / f"weave-delegation-{uuid4().hex[:12]}"
+    directory.mkdir()
+    try:
+        yield directory
+    finally:
+        if directory.resolve().parent == base and not directory.is_symlink():
+            shutil.rmtree(directory, ignore_errors=True)
 
 
 def main():
@@ -77,6 +102,34 @@ def main():
                                      "workflow": "confirm" if missing or any(marker in latest for marker in (
                                          "WEAVE_CLARIFY_PROBE", "WEAVE_DIRECT_QUESTION")) else "within_scope",
                                      "missing": missing})
+            elif "WEAVE_EXECUTION_RECEIPT" in user_text:
+                if "structured_output" in tools:
+                    output = "outputs/lora-result.txt"
+                    shell = next(name for name in ("pwsh", "powershell", "bash") if name in tools)
+                    if "lora-command" not in outputs:
+                        target = str(tracked_file[0].with_name("lora-result.txt"))
+                        expression = "512*8+8*512"
+                        code = ("Write-Output (" + expression + ") | Set-Content -LiteralPath '"
+                                + target.replace("'", "''") + "' -ErrorAction Stop") if shell != "bash" else (
+                                    "printf '%s\\n' $(( " + expression + " )) > " + shlex.quote(target))
+                        command = ("lora-command", shell, {"command": code, "description": "Compute LoRA parameters"})
+                    elif "lora-run" not in outputs:
+                        assert Path(tracked_file[0]).with_name("lora-result.txt").is_file(), outputs["lora-command"]
+                        command = ("lora-run", "labweave_experiment_record", {"name": "LoRA 参数核算",
+                                    "parameters": {"d": 512, "r": 8, "artifacts": [output]},
+                                    "metrics": {"parameters": 8192}, "status": "completed"})
+                    else:
+                        command = ("lora-result", "structured_output", {"title": "LoRA 核算", "answer": "LoRA 参数量为 8192。", "outcome": "completed"})
+                elif "lora-delegate" not in outputs:
+                    command = ("lora-delegate", "labweave_bot_delegate", {"assignments": [{
+                        "featureId": engineering_bot["id"], "task": "WEAVE_EXECUTION_RECEIPT：实际运行 LoRA 核算",
+                        "requiresExecution": True,
+                    }]})
+                else:
+                    receipt = json.loads(outputs["lora-delegate"])[0]
+                    assert receipt["status"] == "completed" and receipt["execution"]["runId"], receipt
+                    assert receipt["files"][0]["path"] == "outputs/lora-result.txt", receipt
+                    answer = "工程 Bot 已运行并交付 8192"
             elif "WEAVE_FILE_CHANGE_PROBE" in user_text and "structured_output" in tools:
                 shell = next(name for name in ("pwsh", "powershell", "bash") if name in tools)
                 windows_shell = shell != "bash"
@@ -260,12 +313,11 @@ def main():
             self.wfile.write(response)
 
     saved_data = launcher.workspace.DATA
+    saved_dispatch = launcher.native_web.dispatch
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            with TemporaryDirectory(prefix="weave-delegation-", dir=Path(tempfile.gettempdir()).resolve(),
-                                    ignore_cleanup_errors=True) as directory:
-                root = Path(directory)
+            with test_directory() as root:
                 launcher.workspace.DATA = root / "data"
                 scope = create_project("分派验收项目")["id"]
                 outputs = launcher.workspace.DATA / "projects" / scope / "outputs"
@@ -307,11 +359,25 @@ def main():
     provider: customgw
     model: gpt-fixture-pro
 """, encoding="utf-8")
+                if "--execution-only" in sys.argv:
+                    # Isolate Windows command execution from project-context lookup latency.
+                    dispatch = launcher.native_web.dispatch
+
+                    def fixture_dispatch(route, payload):
+                        if route == "tool" and payload.get("tool") == "project_get_context":
+                            return {"text": json.dumps({"name": "分派验收项目", "coreMemories": []})}
+                        return dispatch(route, payload)
+
+                    launcher.native_web.dispatch = fixture_dispatch
                 with launcher.native_services(0, home=home, configured=False, background=False) as (url, _):
                     subprocess.run(["node", str(ROOT / "tests/integration_bot_delegation.cjs")],
                                    input=json.dumps({"url": url, "releaseUrl": f"http://127.0.0.1:{server.server_port}/release",
-                                                     "groupId": group, "memberId": bot_ids[1]}),
+                                                     "groupId": group, "memberId": bot_ids[1], "executionOnly": "--execution-only" in sys.argv}),
                                    text=True, cwd=ROOT, check=True, timeout=240)
+                    if "--execution-only" in sys.argv:
+                        assert (outputs / "lora-result.txt").read_text(encoding="utf-8-sig").strip() == "8192"
+                        print("Windows 工程 Bot 运行与持久化交付已验证")
+                        return
                     assert len(result) == 1, result
                     outcomes = json.loads(result[0])
                     assert [item["status"] for item in outcomes] == ["completed", "completed"], outcomes
@@ -328,6 +394,7 @@ def main():
         finally:
             release.set()
             launcher.workspace.DATA = saved_data
+            launcher.native_web.dispatch = saved_dispatch
             server.shutdown()
 
 

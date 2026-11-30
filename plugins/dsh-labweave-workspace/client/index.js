@@ -417,7 +417,7 @@ window.__ModuleLoader__.load({
       pluginMarket: 'statusProvided incompatible noCompatibleVersion exempted',
       pluginRecommendations: 'version-error restart-required',
       'settings.account': 'onboardingBrand onboardingIntroduction onboardingCreditDescription onboardingProcessDescription onboardingNoCreditDescription backToHarness settingsSignedOutTitle settingsSignedOutDescription quotaDescription',
-      'settings.models': 'onboardingTitle onboardingProvider onboardingChooseProvider keyHelp weaveFirstIntro weaveFirstKey weaveFirstSteps weaveFirstLater weaveFirstLocal',
+      'settings.models': 'weaveGuide weaveGuideModel weaveGuideProject weaveGuideProjectBody weaveGuideChat weaveGuideChatBody weaveGuideKeyBody onboardingTitle onboardingProvider onboardingChooseProvider keyHelp weaveFirstIntro weaveFirstKey weaveFirstSteps weaveFirstLater weaveFirstLocal',
       shortcuts: 'web-document',
       sidebarBrowser: 'error.application-origin',
       sidebarOffice: 'unavailable',
@@ -440,6 +440,22 @@ window.__ModuleLoader__.load({
         de: 'Gespeicherte Zugangsdaten haben Vorrang. Ersatzvariablen in Reihenfolge: {env}. Geprüft werden die Startumgebung, dann die .env-Dateien im Arbeitsverzeichnis und im Konfigurationsverzeichnis der Laufzeitumgebung.',
         ru: 'Сначала используются сохранённые учётные данные. Резервные переменные по порядку: {env}. Источники — окружение запуска, затем файлы .env в рабочем каталоге и в каталоге настроек среды выполнения.',
         pt: 'As credenciais salvas têm prioridade. Variáveis alternativas, em ordem: {env}. São consultados o ambiente de inicialização e, depois, os arquivos .env do diretório de trabalho e do diretório de configuração do ambiente de execução.',
+      },
+      weaveGuide: { zh: '使用指引', en: 'Getting started' },
+      weaveGuideModel: { zh: '配置模型', en: 'Connect a model' },
+      weaveGuideKeyBody: {
+        zh: '在模型供应商的开发者控制台创建 API Key。打开「模型与 API」，选择同一家供应商并保存密钥。',
+        en: 'Create an API key in your provider’s developer console. Open Models & API, select the same provider, and save your key.',
+      },
+      weaveGuideProject: { zh: '创建第一个项目', en: 'Create your first project' },
+      weaveGuideProjectBody: {
+        zh: '点击左侧「工作区」旁的加号，给项目命名。没有密钥时也可以先建项目，之后再配置模型。',
+        en: 'Select the plus button beside Workspace and name your project. You can create the project before connecting a model.',
+      },
+      weaveGuideChat: { zh: '开始一轮项目对话', en: 'Start a project conversation' },
+      weaveGuideChatBody: {
+        zh: '进入项目的「聊天」，说清目标和手头的资料。例如「请根据我添加的资料，整理主要结论并标注出处」。需要分派时，可以在「项目任务」查看 Bot 的进度。',
+        en: 'Open Chat in your project and describe your goal and available sources. Try “Summarise the main findings from the material I added and cite the sources.” View delegated work in Project Tasks.',
       },
       weaveFirstIntro: {"zh": "连接模型后，就可以在 Weave 里提问、分析资料和分派项目任务。", "en": "Connect a model to ask questions, analyse sources and delegate project tasks in Weave.", "ja": "モデルを接続すると、質問、資料の分析、プロジェクト作業の分担ができます。", "de": "Verbinden Sie ein Modell, um Fragen zu stellen, Quellen auszuwerten und Projektaufgaben zu verteilen.", "es": "Conecta un modelo para hacer preguntas, analizar fuentes y delegar tareas.", "fr": "Connectez un modèle pour poser des questions, analyser vos sources et déléguer des tâches.", "pt": "Conecte um modelo para fazer perguntas, analisar fontes e delegar tarefas.", "ru": "Подключите модель, чтобы задавать вопросы, анализировать материалы и поручать задачи."},
       weaveFirstKey: {"zh": "第一次使用 API Key？", "en": "New to API keys?", "ja": "API キーを初めて使いますか？", "de": "Zum ersten Mal einen API-Schlüssel verwenden?", "es": "¿Es tu primera clave de API?", "fr": "Première utilisation d’une clé API ?", "pt": "É sua primeira chave de API?", "ru": "Впервые используете ключ API?"},
@@ -964,7 +980,8 @@ window.__ModuleLoader__.load({
       .lw-active-profile-entry .lw-hero-entry-name{max-width:100%}
       .lw-active-profile-entry .lw-hero-avatar-badge .lw-icon{width:11px;height:11px}
       .lw-assistant-flight{position:fixed;inset:0;z-index:110;pointer-events:none}
-      .lw-welcome{box-sizing:border-box;display:grid;place-content:center;justify-items:center;gap:clamp(16px,3vh,24px);width:100%;height:100%;padding:24px;text-align:center}
+      .lw-welcome-guide{position:absolute;inset-block-start:12px;inset-inline-end:16px}
+      .lw-welcome{position:relative;box-sizing:border-box;display:grid;place-content:center;justify-items:center;gap:clamp(16px,3vh,24px);width:100%;height:100%;padding:24px;text-align:center}
       .lw-welcome .lw-brand-mark{width:clamp(64px,13vmin,96px);height:auto;aspect-ratio:1}
       .lw-welcome h1{margin:0;color:var(--dsw-alias-label-primary);font-size:clamp(24px,4vmin,34px);font-weight:600;line-height:1.3}
       @media(prefers-reduced-motion:no-preference){
@@ -7385,10 +7402,33 @@ window.__ModuleLoader__.load({
           }))
       }
 
+      function GettingStarted({ className = '' }) {
+        const [open, setOpen] = React.useState(false)
+        useStore(ctx.locale)
+        const t = key => ctx.locale.translate('settings.models', key)
+        const title = t('weaveGuide')
+        return h(React.Fragment, null,
+          Btn({ variant: 'ghost', size: 'sm', className, 'aria-haspopup': 'dialog', onClick: () => setOpen(true) },
+            h(Icon, { name: 'list' }), title),
+          open && ReactDOM.createPortal(h(Dialog, { title, close: () => setOpen(false) },
+            h('div', { className: 'lw-form lw-first-model-guide' },
+              h('details', { open: true }, h('summary', null, t('weaveGuideModel')),
+                h('p', null, t('weaveFirstIntro')),
+                h('details', null, h('summary', null, t('weaveFirstKey')), h('p', null, t('weaveGuideKeyBody')))),
+              h('details', null, h('summary', null, t('weaveGuideProject')), h('p', null, t('weaveGuideProjectBody'))),
+              h('details', null, h('summary', null, t('weaveGuideChat')), h('p', null, t('weaveGuideChatBody'))),
+              h('div', { className: 'lw-actions lw-dialog-actions' },
+                Btn({ variant: 'primary', onClick: () => {
+                  setOpen(false)
+                  openSettingsRef?.('models')
+                } }, ctx.locale.getSnapshot().active.startsWith('zh') ? '模型与 API' : 'Models & API')))), document.body))
+      }
+
       slot('main', { key: welcomeKey }, function Welcome() {
         const hour = new Date().getHours()
         const greeting = hour < 12 ? LW('早上好') : hour < 18 ? LW('下午好') : LW('晚上好')
         return h('main', { className: 'lw-welcome' },
+          h(GettingStarted, { className: 'lw-welcome-guide' }),
           h(BrandMark, { size: 96 }), h('h1', null, greeting))
       })
       slot('main', { key: pageKey }, () => {
@@ -7880,7 +7920,8 @@ window.__ModuleLoader__.load({
         }
         if (!sid) return null
         if (isGlobal) {
-          if (!row || current.blank || panel.activePanelId != null) return null
+          if (!row || panel.activePanelId != null) return null
+          if (current.blank) return h(GettingStarted)
           return h(AssistantIdentity, { row, active: true })
         }
         return h('div', { className: 'lw-corner-wrap lw-project-corner' },

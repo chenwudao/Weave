@@ -31,6 +31,25 @@ def _artifact_names(item):
     return [name for name in names if isinstance(name, str)] if isinstance(names, list) else []
 
 
+def execution_receipt(project, args):
+    task = args.get("taskId")
+    paths = args.get("paths", [])
+    if not isinstance(task, str) or not isinstance(paths, list) or any(not isinstance(path, str) for path in paths):
+        return None
+    for item in scoped_records(project, args.get("featureId")):
+        if item.get("taskId") != task or item.get("sourceSession") != task or item["status"] != "completed":
+            continue
+        artifacts = _artifact_names(item)
+        if not set(artifacts).intersection(paths):
+            continue
+        try:
+            files = project_service.output_references(project, artifacts)
+        except workspace.WorkspaceError:
+            continue
+        return {"runId": item["id"], "files": files}
+    return None
+
+
 def _file_charts(project, item, files):
     file = next((files[name] for name in _artifact_names(item)
                  if name in files and name.lower().endswith((".csv", ".tsv"))), None)

@@ -49,14 +49,15 @@ test('global handoffs obey the assistant preset and can only be sent once to a p
   assert.equal(downgraded.status, 'pending')
 
   turn = { decision: { creation: { kind: 'confirm' } } }
-  const early = { projectId: project.scope, task: '启动实验', botId: 'engineer', key: 'early' }
-  await assert.rejects(request(agent, early), /确认研究方向和推进范围/)
-  turn.projectSetup = { projectId: project.scope, answer: { scope: '先建项目，暂不开始' } }
-  await assert.rejects(request(agent, early), /确认研究方向和推进范围/)
-  turn.projectSetup.answer.task = '只做一轮文献摸底'
-  await assert.rejects(request(agent, { ...early, projectId: 'other-project' }), /确认研究方向和推进范围/)
+  const early = { projectId: project.scope, task: '整理一轮文献', botId: 'engineer', key: 'first-stage' }
+  await assert.rejects(request(agent, early), /确认.*第一步/)
+  turn.projectSetup = { projectId: project.scope }
+  await assert.rejects(request(agent, early), /确认.*第一步/)
+  turn.decision.creation.kind = 'start'
+  await assert.rejects(request(agent, { ...early, projectId: 'other-project' }), /确认.*第一步/)
   const confirmed = await request(agent, early)
-  assert.equal(confirmed.task, '只做一轮文献摸底')
-  assert.equal(confirmed.botId, undefined)
-  assert.equal(await request(agent, { ...early, key: 'retry' }), confirmed)
+  assert.equal(confirmed.task, early.task)
+  assert.equal(confirmed.botId, early.botId)
+  assert.equal(await request(agent, early), confirmed)
+
 })
