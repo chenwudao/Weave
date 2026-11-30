@@ -3,8 +3,10 @@ from contextlib import closing
 from datetime import datetime, timezone
 import json
 import re
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
+import bot_activity
+import experiment_acceptance
 import features
 import project_flow
 import project_service
@@ -75,18 +77,38 @@ def start(project, parent, jobs):
         if retry is not None and (not isinstance(retry, str) or not IDENTITY.fullmatch(retry)):
             raise workspace.WorkspaceError(400, "无效的原任务引用。")
         pending.append((identity, fid, task, request, dependencies, version, acceptance, public_task,
-                        retry, job.get("requiresExecution") is True, workspace.text(job.get("workKey"), 100)))
+                        retry, job.get("requiresExecution") is True, workspace.text(job.get("workKey"), 100),
+                        job.get("expectedOutputs"), job.get("metricChecks"), job.get("evaluation")))
     with closing(workspace.database()) as db, db:
         _ensure(db)
         db.execute("BEGIN IMMEDIATE")
         if db.execute("SELECT 1 FROM projects WHERE id=?", (project,)).fetchone() is None:
             raise workspace.WorkspaceError(404, "项目不存在。")
         current_version = project_flow.current_version(db, project)
-        for identity, fid, task, request, dependencies, version, acceptance, public_task, retry, requires_execution, work_key in pending:
+        for (identity, fid, task, request, dependencies, version, acceptance, public_task,
+             retry, requires_execution, work_key, expected_outputs, metric_checks, evaluation) in pending:
             if retry and not db.execute("""SELECT 1 FROM labweave_bot_dispatches
                     WHERE project=? AND id=? AND parent_session=? AND feature=?
                       AND status NOT IN ('queued','running','completed')""", (project, retry, parent, fid)).fetchone():
                 raise workspace.WorkspaceError(409, "原任务不属于本对话的同一 Bot，或尚不具备重试条件。")
+            prior = _queued(db, project, retry) if retry else {}
+            protocol = prior.get("evaluationProtocol")
+            if protocol and evaluation is not None:
+                original = {key: protocol[key] for key in ("reference", "predictions", "minAccuracy")}
+                if original != evaluation:
+                    raise workspace.WorkspaceError(409, "续做沿用原验收协议。变更协议请创建新任务。")
+            if evaluation is not None and not protocol:
+                protocol = experiment_acceptance.freeze(project, evaluation)
+            if protocol:
+                if not requires_execution:
+                    raise workspace.WorkspaceError(400, "独立验收需要工程运行。")
+                files = expected_outputs if expected_outputs is not None else []
+                if (not isinstance(files, list) or any(not isinstance(path, str) or not path.startswith("outputs/")
+                        or len(path) > 400 for path in files)):
+                    raise workspace.WorkspaceError(400, "必需文件必须使用 outputs 下的路径。")
+                expected_outputs = list(dict.fromkeys([*prior.get("expectedOutputs", []), *files]))
+                if len(expected_outputs) > 12:
+                    raise workspace.WorkspaceError(400, "每项任务最多要求 12 个文件。")
             if request and work_key and db.execute("""SELECT 1 FROM labweave_project_flow
                 WHERE project=? AND kind='task' AND event_key LIKE '%:queued'
                   AND json_extract(payload,'$.sessionId')=? AND json_extract(payload,'$.requestId')=?
@@ -128,10 +150,70 @@ def start(project, parent, jobs):
                                  "botId": fid, "status": "queued", "text": public_task or task[:1000],
                                  **({"publicTask": public_task} if public_task else {}),
                                  **({"acceptance": acceptance} if acceptance else {}),
+                                 **({"expectedOutputs": expected_outputs} if expected_outputs else {}),
+                                 **({"metricChecks": metric_checks} if metric_checks else {}),
+                                 **({"evaluationProtocol": protocol, "evaluationPolicyVersion": current_version} if protocol else {}),
                                  **({"workKey": work_key} if work_key else {}),
                                  **({"retryOf": retry} if retry else {}),
                                  **({"requiresExecution": True} if requires_execution else {})})
     return {"accepted": True}
+
+
+def _queued(db, project, identity):
+    row = db.execute("SELECT payload FROM labweave_project_flow WHERE project=? AND event_key=?",
+                     (project, identity + ":queued")).fetchone()
+    return json.loads(row[0]) if row else {}
+
+
+def _evaluation(db, project, identity):
+    row = db.execute("""SELECT payload FROM labweave_project_flow WHERE project=? AND event_key LIKE ?
+        ORDER BY seq DESC LIMIT 1""", (project, identity + ":evaluation:%")).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def verify_execution(project, identity, paths=None, *, reuse=False):
+    if not isinstance(identity, str) or not IDENTITY.fullmatch(identity):
+        raise workspace.WorkspaceError(400, "无效的工程任务。")
+    if not reuse and (not isinstance(paths, list) or len(paths) > 1024 or any(not isinstance(path, str) for path in paths)):
+        raise workspace.WorkspaceError(400, "缺少本次工程运行的文件证据。")
+    with closing(workspace.database()) as db, db:
+        _ensure(db)
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("""SELECT status,feature,parent_session FROM labweave_bot_dispatches
+                            WHERE project=? AND id=?""", (project, identity)).fetchone()
+        job = _queued(db, project, identity)
+        protocol = job.get("evaluationProtocol")
+        if not row or row[0] not in ("queued", "running") or not protocol:
+            return None
+        feature, session = row[1:]
+        current = project_flow.current_version(db, project)
+        if current != job["evaluationPolicyVersion"]:
+            raise workspace.WorkspaceError(409, "项目规则已变化，请重新分派后再验收。")
+        if reuse:
+            previous = job.get("retryOf")
+            if not previous:
+                return None
+            prior_status = db.execute("""SELECT status FROM labweave_bot_dispatches
+                WHERE project=? AND id=? AND feature=? AND parent_session=?""",
+                                      (project, previous, feature, session)).fetchone()
+            prior = _queued(db, project, previous)
+            evidence = _evaluation(db, project, previous)
+            links = db.execute("""SELECT dependencies FROM labweave_bot_dispatch_links
+                WHERE project=? AND dispatch IN (?,?)""", (project, identity, previous)).fetchall()
+            if (not prior_status or prior_status[0] != "interrupted" or not evidence
+                    or prior.get("evaluationPolicyVersion") != current or prior.get("evaluationProtocol") != protocol
+                    or any(json.loads(link[0]) for link in links) or not evidence.get("receipt")
+                    or not experiment_acceptance.still_valid(project, protocol, evidence["evaluation"])
+                    or not set(job.get("expectedOutputs", [])).issubset(evidence["evaluation"]["sha256"])):
+                return None
+            result = {"receipt": evidence["receipt"], "evaluation": evidence["evaluation"], "reusedFrom": previous}
+        else:
+            receipt = bot_activity.execution_receipt(project, {"featureId": feature, "taskId": identity, "paths": paths})
+            verdict = experiment_acceptance.evaluate(project, protocol, paths, job.get("expectedOutputs", []), receipt)
+            result = {"receipt": receipt, "evaluation": verdict}
+        project_flow.append(db, project, identity + ":evaluation:" + uuid4().hex, "evaluation",
+                            {"taskId": identity, "sessionId": session, "botId": feature, **result})
+        return result
 
 
 def update(project, identity, status, result):
@@ -154,6 +236,17 @@ def update(project, identity, status, result):
             status = "needs_follow_up"
             detail = "项目规则已更新，请核对阶段成果并重新分派。"
             result = {**result, "recordId": ""}
+        queued = _queued(db, project, identity) if status == "completed" else {}
+        protocol = queued.get("evaluationProtocol")
+        if status == "completed" and protocol:
+            evidence = _evaluation(db, project, identity)
+            if (not evidence or not evidence["receipt"]
+                    or queued["evaluationPolicyVersion"] != project_flow.current_version(db, project)
+                    or not experiment_acceptance.still_valid(project, protocol, evidence["evaluation"])):
+                status, detail = "needs_follow_up", "独立验收未通过，或验收后产物有变化。"
+                result = {**result, "recordId": ""}
+            else:
+                result = {**result, "execution": evidence["receipt"]}
         if status == "completed" and not result.get("execution") and db.execute("""SELECT 1 FROM labweave_project_flow
                 WHERE project=? AND event_key=? AND json_extract(payload,'$.requiresExecution')=1""",
                 (project, identity + ":queued")).fetchone():
@@ -178,7 +271,7 @@ def update(project, identity, status, result):
                                 {"taskId": identity, "sessionId": parent, "botId": fid, "status": status,
                                  "text": workspace.text(result.get("answer"), 1400) or detail,
                                  "recordId": workspace.text(result.get("recordId"), 160),
-                                 **({"execution": result["execution"]} if status == "completed" and result.get("execution") else {})})
+                                 **({"execution": result["execution"]} if result.get("execution") else {})})
         else:
             existing = db.execute("""SELECT status,detail FROM labweave_bot_dispatches
                 WHERE project=? AND id=?""", (project, identity)).fetchone()
@@ -742,10 +835,15 @@ def view(project, *, summary=False, identity=None):
             link = db.execute("""SELECT request_id,dependencies FROM labweave_bot_dispatch_links
                 WHERE project=? AND dispatch=?""", (project, identity)).fetchone()
             details = {}
+            evaluation = _evaluation(db, project, identity)
+            if evaluation:
+                details["evaluation"] = evaluation["evaluation"]
+                if evaluation.get("reusedFrom"):
+                    details["reusedFrom"] = evaluation["reusedFrom"]
             for key, payload in db.execute("""SELECT event_key,payload FROM labweave_project_flow
                     WHERE project=? AND event_key IN (?,?)""",
-                                           (project, identity + ":queued", identity + ":completed")):
-                fields = ("retryOf", "requiresExecution", "workKey") if key.endswith(":queued") else ("execution",)
+                                           (project, identity + ":queued", identity + ":" + row[5])):
+                fields = ("retryOf", "requiresExecution", "workKey", "expectedOutputs", "metricChecks", "evaluationProtocol") if key.endswith(":queued") else ("execution",)
                 event = json.loads(payload)
                 details.update({field: event[field] for field in fields if field in event})
         ids = [row[0]] if identity is not None else [task[0] for task in rows]
@@ -769,8 +867,9 @@ def view(project, *, summary=False, identity=None):
 def recover():
     with closing(workspace.database()) as db, db:
         _ensure(db)
-        db.execute("""UPDATE labweave_bot_dispatches SET status='interrupted',updated_at=?
-            WHERE status IN ('queued','running')""", (_time(),))
+        db.execute("""UPDATE labweave_bot_dispatches SET status='interrupted',updated_at=?,detail=?
+            WHERE status IN ('queued','running')""",
+                   (_time(), "服务重启时此任务尚未结束。可以查看已有草稿和文件，然后从该任务继续。"))
 
 
 def clear_project(project):

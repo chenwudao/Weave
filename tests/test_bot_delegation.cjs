@@ -12,6 +12,9 @@ test('one batch reserves isolated Bot workers and only archives completed assign
   const tracked = []
   let tool, draftTool, guard
   let request
+  let checkpoint
+  let receiptMetrics = {}
+  const receiptFiles = [{ path: 'outputs/result.csv', id: 'generated_result' }]
   const controller = new AbortController()
   const parent = { session: { header: { id: 'parent' } } }
   let mode = 'workspace-write'
@@ -39,6 +42,7 @@ test('one batch reserves isolated Bot workers and only archives completed assign
     layoutFields: { eventDate: { type: 'string' }, relationLabel: { type: 'string' } },
     async call(route, data) {
       if (route === 'project-flow') return { version: 1 }
+      if (route === 'bot-dispatch-verify') return checkpoint
       if (route === 'bot-dispatch-start' || route === 'bot-dispatch-update') {
         tracked.push({ route, ...data })
         return { ok: true }
@@ -48,7 +52,7 @@ test('one batch reserves isolated Bot workers and only archives completed assign
         return { id: 'draft-card' }
       }
       if (data.action === 'bot/execution_receipt') return {
-        runId: 'run-8192', files: [{ path: 'outputs/result.csv', id: 'generated_result' }],
+        runId: 'run-8192', metrics: receiptMetrics, files: receiptFiles,
       }
       assert.equal(route, 'project')
       archived.push(data.args)
@@ -177,6 +181,60 @@ test('one batch reserves isolated Bot workers and only archives completed assign
   const immediate = JSON.parse(await fast)[0]
   assert.equal(immediate.status, 'completed')
   assert.equal(immediate.execution.runId, 'run-fast')
+
+  // A normal engineering task must be able to correct its outputs before publishing.
+  const checkedRun = { ...run, workKey: 'checked-run', finishOnReceipt: true, expectedOutputs: ['outputs/result.csv', 'outputs/summary.json'],
+    metricChecks: [{ name: 'accuracy', min: 0.9 }] }
+  const checked = dispatch(checkedRun)
+  await new Promise(resolve => setImmediate(resolve))
+  const checkedWorker = { session: { header: { id: launches.at(-1).spec.childId } } }
+  const checkedJob = delegation.binding(checkedWorker)
+  assert.equal(checkedJob.finishOnReceipt, false)
+  checkedJob.executionOutputs.add('outputs/result.csv')
+  checkedJob.executionOutputs.add('outputs/summary.json')
+  assert.equal(guard({ agent: checkedWorker, name: 'pwsh' }), undefined)
+  receiptMetrics = { accuracy: 0.8 }
+  const savedBefore = archived.length
+  launches.at(-1).finish({ stopReason: 'completed', structured: { title: '核算', answer: '已运行', outcome: 'completed' } })
+  const rejected = JSON.parse(await checked)[0]
+  assert.equal(rejected.status, 'needs_follow_up')
+  assert.match(rejected.detail, /summary.json/)
+  assert.match(rejected.detail, /accuracy.*0.8.*0.9/)
+  assert.equal(rejected.execution.runId, 'run-8192')
+  assert.equal(archived.length, savedBefore)
+
+  // Simulate the next turn reading the failed task from persisted detail.
+  request = { requestId: 'continue-run', results: new Map(),
+    previous: { ...rejected, id: rejected.childSessionId } }
+  const continuation = dispatch({ featureId: bots[1].id, task: '核对已有结果，继续修正' })
+  await new Promise(resolve => setImmediate(resolve))
+  const resumed = tracked.filter(item => item.route === 'bot-dispatch-start').at(-1).jobs[0]
+  assert.equal(resumed.retryOf, rejected.childSessionId)
+  assert.deepEqual(resumed.expectedOutputs, checkedRun.expectedOutputs)
+  assert.deepEqual(resumed.metricChecks, checkedRun.metricChecks)
+  assert.match(launches.at(-1).spec.prompt[0].text, /preserve existing artifacts/)
+  const resumedWorker = { session: { header: { id: launches.at(-1).spec.childId } } }
+  for (const path of checkedRun.expectedOutputs) delegation.binding(resumedWorker).executionOutputs.add(path)
+  receiptMetrics = { accuracy: 0.9 }
+  receiptFiles.push({ path: 'outputs/summary.json', id: 'generated_summary' })
+  launches.at(-1).finish({ stopReason: 'completed', structured: { title: '核算', answer: '准确率 0.9', outcome: 'completed' } })
+  assert.equal(JSON.parse(await continuation)[0].status, 'completed')
+
+  const protocol = { reference: 'labels.csv', predictions: 'outputs/result.csv', minAccuracy: 0.9 }
+  request = { requestId: 'checkpoint-resume', results: new Map(),
+    previous: { id: 'interrupted-run', featureId: bots[1].id, status: 'interrupted',
+      requiresExecution: true, expectedOutputs: [protocol.predictions], evaluationProtocol: protocol } }
+  checkpoint = { reusedFrom: 'interrupted-run', receipt: {
+    runId: 'original-run', files: [{ id: 'generated_result', path: protocol.predictions }],
+  }, evaluation: { status: 'passed', sha256: { [protocol.predictions]: 'matches' },
+    checks: [{ detail: '按样本重新计算：9/10。' }] } }
+  const launchesBeforeResume = launches.length
+  const recovered = JSON.parse(await dispatch({ featureId: bots[1].id, task: '继续原交付', reuseCheckpoint: true }))[0]
+  assert.equal(launches.length, launchesBeforeResume)
+  assert.equal(recovered.status, 'completed')
+  assert.equal(recovered.reusedFrom, 'interrupted-run')
+  assert.equal(recovered.execution.runId, 'original-run')
+  assert.match(recovered.answer, /9\/10/)
 
   const third = { id: 'synthesis', label: '综合分析', paradigm: 'ideas', layout: 'reasoning' }
   bots.push(third)

@@ -306,23 +306,89 @@ class NativeWorkspaceTests(unittest.TestCase):
         start(first)
         state = call("bot-dispatch-update", id=first, status="completed", result={"answer": "脚本已保存"})
         self.assertEqual(state["status"], "needs_follow_up")
-        start(retry, retryOf=first)
         relative = "outputs/result.csv"
+        checks = [{"name": "accuracy", "min": 0.9}]
+        start(retry, retryOf=first, expectedOutputs=[relative], metricChecks=checks)
         path = web.projects.folder(project) / relative
         path.parent.mkdir(exist_ok=True)
         path.write_text("parameters\n8192\n", encoding="utf-8")
-        args = {"name": "参数核算", "status": "completed", "taskId": retry, "parameters": {"artifacts": [relative]}}
+        args = {"name": "参数核算", "status": "completed", "taskId": retry, "parameters": {"artifacts": [relative]},
+                "metrics": {"accuracy": 0.8, "trace": [0.8], "flag": True}}
         run = json.loads(call("tool", tool="experiment_record", featureId=bot, sessionId=retry, args=args)["text"])
         self.assertIsNone(receipt(first, [relative]))
         self.assertIsNone(receipt(retry, ["outputs/old.csv"]))
         verified = receipt(retry, [relative])
         self.assertEqual(verified["runId"], run["id"])
-        call("bot-dispatch-update", id=retry, status="completed", result={"execution": verified})
+        self.assertEqual(verified["metrics"], {"accuracy": 0.8})
+        call("bot-dispatch-update", id=retry, status="needs_follow_up",
+             result={"execution": verified, "detail": "准确率未达到 0.9"})
         detail = call("project", action="bot_dispatch_detail", args={"id": retry})
         self.assertEqual(detail["execution"]["runId"], run["id"])
         self.assertEqual(detail["retryOf"], first)
+        self.assertEqual(detail["expectedOutputs"], [relative])
+        self.assertEqual(detail["metricChecks"], checks)
+        self.assertEqual(detail["detail"], "准确率未达到 0.9")
         path.unlink()
         self.assertIsNone(receipt(retry, [relative]))
+
+    def test_independent_accuracy_blocks_false_completion_and_reuses_unchanged_checkpoint(self):
+        project, _ = self.projects
+        bot = features.create_feature(project, "分类工程台", paradigm="engineering")["feature"]["id"]
+        root = web.projects.folder(project)
+        reference = root / "holdout.csv"
+        reference.write_text("id,label\n1,a\n2,b\n", encoding="utf-8")
+        relative = "outputs/predictions.csv"
+        predictions = root / relative
+        predictions.parent.mkdir(exist_ok=True)
+        protocol = {"reference": reference.name, "predictions": relative, "minAccuracy": 0.75}
+
+        def call(route, **args):
+            return web.dispatch(route, {"workspace": self.records[project], **args})
+
+        ids = ["weave-bot-run-" + mark * 32 for mark in "12345"]
+        bad, corrected, reused, corrupt, rerun = ids
+
+        def start(identity, **extra):
+            call("bot-dispatch-start", parentSessionId="chat", jobs=[{
+                "id": identity, "featureId": bot, "task": "分类验证",
+                "requiresExecution": True, "expectedOutputs": [relative], **extra}])
+
+        def record(identity, labels):
+            predictions.write_text("id,prediction\n1," + labels[0] + "\n2," + labels[1] + "\n", encoding="utf-8")
+            call("tool", tool="experiment_record", featureId=bot, sessionId=identity, args={
+                "name": "分类结果", "taskId": identity, "status": "completed",
+                "parameters": {"artifacts": [relative]}, "metrics": {"accuracy": 1},
+            })
+            return call("bot-dispatch-verify", id=identity, paths=[relative])
+
+        def detail(identity):
+            return call("project", action="bot_dispatch_detail", args={"id": identity})
+
+        start(bad, evaluation=protocol)
+        failed = record(bad, ("a", "a"))
+        self.assertEqual(failed["evaluation"]["checks"][-1]["observed"], 0.5)
+        update = call("bot-dispatch-update", id=bad, status="completed", result={"execution": failed["receipt"]})
+        self.assertEqual(update["status"], "needs_follow_up")
+        self.assertEqual(detail(bad)["evaluation"]["status"], "failed")
+
+        start(corrected, retryOf=bad)
+        self.assertEqual(detail(corrected)["evaluationProtocol"]["referenceSha256"],
+                         detail(bad)["evaluationProtocol"]["referenceSha256"])
+        self.assertEqual(record(corrected, ("a", "b"))["evaluation"]["status"], "passed")
+        web.bot_dispatches.recover()
+        self.assertEqual(detail(corrected)["status"], "interrupted")
+        start(reused, retryOf=corrected)
+        saved = call("bot-dispatch-verify", id=reused, reuse=True)
+        self.assertEqual(saved["reusedFrom"], corrected)
+        self.assertEqual(call("bot-dispatch-update", id=reused, status="completed", result={})["status"], "completed")
+
+        start(corrupt, evaluation=protocol)
+        self.assertEqual(record(corrupt, ("a", "b"))["evaluation"]["status"], "passed")
+        web.bot_dispatches.recover()
+        predictions.write_text("id,prediction\n1,a\n1,b\n", encoding="utf-8")
+        start(rerun, retryOf=corrupt)
+        self.assertIsNone(call("bot-dispatch-verify", id=rerun, reuse=True))
+        self.assertEqual(call("bot-dispatch-verify", id=rerun, paths=[relative])["evaluation"]["status"], "unverified")
 
     def test_saved_review_reads_only_current_linked_records(self):
         project, other = self.projects

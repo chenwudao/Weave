@@ -8496,7 +8496,12 @@ window.__ModuleLoader__.load({
               h('small', { className: 'lw-hint' }, LW('分派于 ') + fmtDateTime(detail.createdAt)),
               h(BotMarkdown, { source: detail.publicTask || detail.task }),
               detail.answer && h(BotMarkdown, { source: detail.answer }),
-              detail.detail && h('p', { className: 'lw-hint' }, publicToolText(detail.detail))),
+              detail.detail && h('p', { className: 'lw-hint' }, publicToolText(detail.detail)),
+              detail.evaluation && h('div', null,
+                h('strong', null, LW('独立验收')),
+                detail.reusedFrom && h('p', { className: 'lw-hint' }, LW('已复用中断前通过验收的产物。')),
+                h('ul', null, detail.evaluation.checks.map((check, index) => h('li', { key: index },
+                  LW(({ passed: '通过', failed: '未达标', unverified: '待核验' })[check.status]) + ' · ' + check.name + ' · ' + check.detail))))),
             h(WorkerDispatchActivity, { workspaceId: row.workspaceId, id: task.id, status: task.status }),
             h('div', { className: 'lw-actions' },
               origin && Btn({ variant: 'secondary', size: 'xs', onClick: () => {

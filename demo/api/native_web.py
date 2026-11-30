@@ -334,7 +334,7 @@ def dispatch(route, data):
     if route == "tools":
         return research_mcp.dispatch({"method": "tools/list", "id": 1}, "global")["result"]["tools"]
     if route not in ("bind", "delete", "delete-session", "project", "tool", "assignment-links",
-                     "bot-complete", "bot-dispatch-start", "bot-dispatch-update", "bot-dispatch-draft",
+                     "bot-complete", "bot-dispatch-start", "bot-dispatch-update", "bot-dispatch-draft", "bot-dispatch-verify",
                      "bot-dispatch-promote", "project-flow"):
         raise workspace.WorkspaceError(404, "未知接口。")
     record = data.get("workspace")
@@ -384,11 +384,13 @@ def dispatch(route, data):
         if data.get("action") == "retract":
             return project_flow.retract(scope, data)
         raise workspace.WorkspaceError(400, "项目事件操作无效。")
-    if route in ("bot-dispatch-start", "bot-dispatch-update", "bot-dispatch-draft", "bot-dispatch-promote"):
+    if route in ("bot-dispatch-start", "bot-dispatch-update", "bot-dispatch-draft", "bot-dispatch-promote", "bot-dispatch-verify"):
         if scope == "global":
             raise workspace.WorkspaceError(403, "Bot 分派必须属于项目。")
         if route == "bot-dispatch-start":
             return bot_dispatches.start(scope, data.get("parentSessionId"), data.get("jobs"))
+        if route == "bot-dispatch-verify":
+            return bot_dispatches.verify_execution(scope, data.get("id"), data.get("paths"), reuse=data.get("reuse") is True)
         if route == "bot-dispatch-draft":
             return bot_dispatches.publish_draft(scope, data.get("id"), data.get("args", {}))
         if route == "bot-dispatch-promote":

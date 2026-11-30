@@ -228,3 +228,89 @@ test('intake accepts one grounded blocker and a ready response without an empty 
   assert.equal(creation.creation.kind, 'named_only')
   assert.equal(asked.length, 1)
 })
+
+test('intake retains the concrete question when clarification UI is unavailable and distinguishes quota failure', async () => {
+  const { createResearchIntake } = await import('../plugins/dsh-labweave-workspace/host/research-intake.js')
+  let quota = false
+  const intake = createResearchIntake({
+    llm: { async *stream() {
+      if (quota) {
+        yield { type: 'error', error: { status: 402 } }
+        return
+      }
+      const decision = { mode: 'CLARIFY', research: true, workflow: 'within_scope',
+        blocker: { id: 'data', question: '用 holdout.csv 还是 train.csv？' } }
+      yield { type: 'block-end', block: { type: 'text', text: JSON.stringify(decision) } }
+    } },
+    userQuestions: { async ask() { throw new Error('UI unavailable') } },
+  }, async () => null)
+  const options = { agent: { session: { deriveMessages: () => [] } }, interactive: true,
+    signal: new AbortController().signal, modelSelection: {}, latest: '运行对照实验' }
+  const result = await intake.resolve(options)
+  assert.equal(result.clarification, 'unavailable')
+  assert.equal(result.pendingQuestion, '用 holdout.csv 还是 train.csv？')
+  quota = true
+  assert.equal((await intake.resolve(options)).routingFailure, 'quota')
+})
+test('a confirmed first stage releases a generic scope gate but keeps a concrete blocker', async () => {
+  const { createResearchIntake } = await import('../plugins/dsh-labweave-workspace/host/research-intake.js')
+  for (const [next, mode, count] of [
+    [{ mode: 'EXECUTE', workflow: 'confirm' }, 'EXECUTE', 1],
+    [{ mode: 'CLARIFY', workflow: 'confirm' }, 'MANAGE', 1],
+    [{ mode: 'CLARIFY', workflow: 'confirm', blocker: { id: 'workflow_direction', question: '这次希望研究推进到哪一步？' } }, 'MANAGE', 1],
+    [{ mode: 'CLARIFY', workflow: 'confirm', blocker: { id: 'workflow_direction', question: '是否允许本次提交云端计算？' } }, 'CLARIFY', 1],
+    [{ mode: 'CLARIFY', workflow: 'confirm', blocker: { id: 'data', question: '使用哪份训练数据？' } }, 'CLARIFY', 2],
+  ]) {
+    const cards = []
+    const decisions = [{ mode: 'CLARIFY', workflow: 'confirm' }, next]
+    const intake = createResearchIntake({
+      llm: { async *stream() {
+        yield { type: 'block-end', block: { type: 'text', text: JSON.stringify({ research: true, ...decisions.shift() }) } }
+      } },
+      userQuestions: { async ask({ questions: [question] }) {
+        cards.push(question)
+        return { answers: question.id === 'workflow_direction' ? [{ id: question.id, selected: ['逐阶段确认'] }] : [] }
+      } },
+    }, async () => null)
+    const decision = await intake.resolve({
+      agent: { session: { deriveMessages: () => [] } }, interactive: true, workspace: { id: 'project' },
+      signal: new AbortController().signal, modelSelection: {}, latest: '研究快速 CNN',
+    })
+    assert.equal(decision.mode, mode)
+    assert.equal(cards.length, count)
+    if (mode === 'MANAGE') assert.equal(decision.firstStagePlanning, true)
+    if (mode === 'CLARIFY') assert.equal(decision.pendingQuestion, next.blocker.question)
+  }
+})
+
+test('continuing in chat retains the pending question and reuses the original goal', async () => {
+  const { createResearchIntake } = await import('../plugins/dsh-labweave-workspace/host/research-intake.js')
+  const payloads = []
+  const intake = createResearchIntake({
+    llm: { async *stream(request) {
+      const payload = JSON.parse(request.messages[0].content[0].text)
+      payloads.push(payload)
+      const decision = payload.answers?.some(item => item.value === '逐阶段确认')
+        ? { mode: 'EXECUTE', research: true, workflow: 'confirm' }
+        : { mode: 'CLARIFY', research: true, workflow: 'confirm' }
+      yield { type: 'block-end', block: { type: 'text', text: JSON.stringify(decision) } }
+    } },
+    userQuestions: { async ask() { throw Error('card unavailable') } },
+  }, async () => null)
+  const options = {
+    agent: { session: { deriveMessages: () => [] } }, interactive: true, workspace: { id: 'project' },
+    signal: new AbortController().signal, modelSelection: {},
+  }
+  assert.equal((await intake.resolve({ ...options, latest: '研究快速 CNN' })).mode, 'CLARIFY')
+  const reason = await intake.resolve({ ...options, latest: '有什么没确定，告诉我' })
+  assert.match(reason.directAnswer, /推进到哪一步/)
+  assert.equal(payloads.length, 1)
+  assert.equal((await intake.resolve({ ...options, latest: '继续' })).mode, 'CLARIFY')
+  const decision = await intake.resolve({ ...options, latest: '逐阶段确认' })
+  assert.equal(decision.mode, 'EXECUTE')
+  assert.equal(payloads.at(-1).continuation.originalRequest, '研究快速 CNN')
+  assert.equal(payloads.at(-1).answers[0].value, '逐阶段确认')
+  await intake.resolve({ ...options, workspace: { id: 'other-project' }, latest: '继续' })
+  assert.equal(payloads.at(-1).continuation, undefined)
+  assert.deepEqual(payloads.at(-1).answers, [])
+})
