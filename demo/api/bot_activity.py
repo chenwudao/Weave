@@ -46,7 +46,8 @@ def execution_receipt(project, args):
             files = project_service.output_references(project, artifacts)
         except workspace.WorkspaceError:
             continue
-        return {"runId": item["id"], "files": files}
+        return {"runId": item["id"], "files": files,
+                "metrics": {name: value for name, value in item["metrics"].items() if visualizations.numeric(value)}}
     return None
 
 

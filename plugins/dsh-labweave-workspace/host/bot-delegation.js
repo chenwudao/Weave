@@ -68,11 +68,11 @@ export function createBotDelegation(ctx, { call, caller, output, chartSchema, so
     if (!target) return '该 Bot 的分派已结束，请从项目对话重新分派。'
     if (target.executionCommitted && exec.name !== 'structured_output') return '本次运行结果已核验，正在保存交付。'
     if (exec.arguments?.projectId && exec.arguments.projectId !== target.row.scope) return 'Bot 只能读取本项目。'
-    if (target.expectedOutputs?.length && exec.name === 'labweave_experiment_record' &&
+    if (target.finishOnReceipt && target.expectedOutputs?.length && exec.name === 'labweave_experiment_record' &&
         ['planned', 'running'].includes(exec.arguments?.status)) {
       return '这项短任务在命令成功后一次登记已完成的运行即可。'
     }
-    if (outputsReady(target) && ['bash', 'powershell', 'pwsh', 'write', 'edit'].includes(exec.name)) {
+    if (target.finishOnReceipt && outputsReady(target) && ['bash', 'powershell', 'pwsh', 'write', 'edit'].includes(exec.name)) {
       return '约定结果已由本次成功命令写出。现在登记完成记录；如需核对文件内容，请用读取工具。'
     }
     if (exec.name === 'labweave_bot_canvas_draft' && target.bot.id !== 'chat') return
@@ -172,8 +172,9 @@ export function createBotDelegation(ctx, { call, caller, output, chartSchema, so
   async function executeJob(job, exec) {
     const { childId, bot, task, workspace, canSave, maxDepth } = job
     const response = { featureId: bot.id, bot: bot.label, childSessionId: childId, workKey: job.workKey,
-      ...(job.executionOutputs && { requiresExecution: true }),
-      ...(job.finishOnReceipt && { finishOnReceipt: true }) }
+      ...(job.executionOutputs && { requiresExecution: true, expectedOutputs: job.expectedOutputs, metricChecks: job.metricChecks }),
+      ...(job.finishOnReceipt && { finishOnReceipt: true }),
+      ...(job.evaluation && { evaluationProtocol: job.evaluation }) }
     const signal = exec.signal
     const recorded = job.finishOnReceipt && job.executionOutputs && new Promise(resolve => { job.resolveExecution = resolve })
     let activation
@@ -181,22 +182,31 @@ export function createBotDelegation(ctx, { call, caller, output, chartSchema, so
     const stop = () => { stopping ??= activation.dispose(); return stopping }
     const onAbort = () => { void stop().catch(() => {}) }
     try {
-      activation = await ctx.subagents.startActivation({
+      const checkpoint = job.evaluation && job.reuseCheckpoint && job.retryOf
+        ? await call('bot-dispatch-verify', { workspace, id: childId, reuse: true }, signal) : null
+      if (!checkpoint) activation = await ctx.subagents.startActivation({
         provider: 'spawn', parent: exec.agent, childId, cwd: workspace.path,
         label: bot.label, maxDepth, delivery: 'caller', signal,
         ...(job.modelSelection && { agentOptions: job.modelSelection }),
         prompt: [{ type: 'text', text: promptFor(bot, task, job.exampleFirst, job.finishOnReceipt) }], outputSchema: schemaFor(bot),
       })
-      signal.addEventListener('abort', onAbort, { once: true })
-      if (signal.aborted) onAbort()
+      if (activation) {
+        signal.addEventListener('abort', onAbort, { once: true })
+        if (signal.aborted) onAbort()
+      }
       await track(job, 'running').catch(() => {})
-      const result = await (recorded ? Promise.race([activation.result, recorded]) : activation.result)
+      const result = checkpoint ? { stopReason: 'completed', structured: {
+        title: '已复用中断前的验收结果', outcome: 'completed',
+        answer: checkpoint.evaluation.checks.map(check => check.detail).join(' '),
+      } } : await (recorded ? Promise.race([activation.result, recorded]) : activation.result)
       signal.throwIfAborted()
       if (job.blocked) return { ...response, status: 'needs_follow_up', detail: job.blocked }
       const answer = result.structured?.answer?.trim()
       if (result.stopReason !== 'completed' || !answer) {
         return { ...response, status: 'incomplete', reason: result.stopReason,
-          ...(result.diagnostic && { detail: result.diagnostic }) }
+          detail: job.executionIssue || result.diagnostic ||
+            (result.stopReason === 'completed' ? 'Bot 未返回可验收的结果。请查看已有产物，从此任务继续。'
+              : 'Bot 运行提前结束。请查看任务里的已保存进展，再从此任务继续。') }
       }
       const title = result.structured.title.trim().slice(0, 200) || bot.label
       const summary = result.structured.summary?.trim().slice(0, 240)
@@ -226,15 +236,39 @@ export function createBotDelegation(ctx, { call, caller, output, chartSchema, so
       }
       if (deliverable.status !== 'completed') return deliverable
       if (job.executionOutputs) {
-        const paths = [...job.executionOutputs]
+        const paths = checkpoint ? Object.keys(checkpoint.evaluation.sha256) : [...job.executionOutputs]
+        const evaluation = checkpoint || (job.evaluation && await call('bot-dispatch-verify', { workspace, id: childId, paths }, signal))
+        if (job.evaluation) {
+          deliverable.evaluation = evaluation?.evaluation
+          if (evaluation?.reusedFrom) deliverable.reusedFrom = evaluation.reusedFrom
+          if (evaluation?.evaluation?.status !== 'passed') {
+            const failures = evaluation?.evaluation?.checks.filter(check => check.status !== 'passed') || []
+            deliverable.execution = evaluation?.receipt
+            deliverable.files = evaluation?.receipt?.files || deliverable.files
+            return { ...deliverable, status: 'needs_follow_up',
+              detail: failures.map(check => check.detail).join(' ') || '未取得独立验收结果。' }
+          }
+        }
         if (!paths.length) return { ...deliverable, status: 'needs_follow_up',
           detail: job.executionIssue || '未观察到本工程 Bot 通过成功的命令生成或更新项目输出。' }
-        const receipt = result.execution || await call('project', { workspace, action: 'bot/execution_receipt',
+        const receipt = evaluation?.receipt || result.execution || await call('project', { workspace, action: 'bot/execution_receipt',
           args: { featureId: bot.id, taskId: childId, paths } }, signal)
         if (!receipt) return { ...deliverable, status: 'needs_follow_up',
           detail: '缺少本次工程运行的已完成记录，或记录中的结果文件不可用。请核对并登记后再验收。' }
         deliverable.execution = receipt
+        const registered = new Set(receipt.files.map(file => file.path))
+        const missing = job.expectedOutputs.filter(path => !paths.includes(path) || !registered.has(path))
+        const failures = missing.map(path => `缺少本次运行登记的文件：${path}`)
+        for (const { name, min, max } of job.metricChecks) {
+          const value = receipt.metrics && Object.hasOwn(receipt.metrics, name) ? receipt.metrics[name] : undefined
+          if (!Number.isFinite(value)) failures.push(`缺少有效的数值指标：${name}`)
+          else if ((min !== undefined && value < min) || (max !== undefined && value > max)) {
+            failures.push(`指标 ${name} 实测 ${value}，要求 ${[min !== undefined && '≥ ' + min, max !== undefined && '≤ ' + max].filter(Boolean).join(' 且 ')}`)
+          }
+        }
         deliverable.files = [...new Map([...(deliverable.files || []), ...receipt.files].map(file => [file.path, file])).values()]
+        if (failures.length) return { ...deliverable, status: 'needs_follow_up',
+          detail: '验收未通过。' + failures.join('；') }
       }
       if (job.policyVersion !== undefined) {
         const { version, changedDependencies } = await call('project-flow', { workspace, action: 'read',
@@ -270,7 +304,8 @@ export function createBotDelegation(ctx, { call, caller, output, chartSchema, so
       return deliverable
     } catch (error) {
       if (signal.aborted) return { ...response, status: 'cancelled' }
-      return { ...response, status: 'failed', reason: error.code || 'start-or-result-failed' }
+      return { ...response, status: 'failed', reason: error.code || 'start-or-result-failed',
+        detail: job.executionIssue || 'Bot 未能启动或无法读取结果。请查看任务进展，确认运行条件后重试。' }
     } finally {
       signal.removeEventListener('abort', onAbort)
       try { if (activation) await stop().catch(() => {}) }
@@ -338,6 +373,17 @@ export function createBotDelegation(ctx, { call, caller, output, chartSchema, so
             description: 'User-facing acceptance criteria. Describe what the user can verify in the result, evidence or artifact. Keep tool names, API functions, internal keys and tool receipts in the private task instructions.' },
           expectedOutputs: { type: 'array', maxItems: 12, uniqueItems: true, items: { type: 'string', maxLength: 400 },
             description: 'Exact requested outputs/ paths for a simple run. Once they exist after a successful command, register the completed run.' },
+          metricChecks: { type: 'array', maxItems: 12, items: {
+            type: 'object', additionalProperties: false, required: ['name'],
+            properties: { name: { type: 'string', maxLength: 80 }, min: { type: 'number' }, max: { type: 'number' } },
+          }, description: 'Inclusive bounds on named scalar metrics from the experiment record. Use only bounds explicitly requested or confirmed by the user. Requires actual execution.' },
+          evaluation: { type: 'object', required: ['reference', 'predictions', 'minAccuracy'], additionalProperties: false,
+            properties: {
+              reference: { type: 'string', maxLength: 400, description: 'Existing user-approved project CSV outside outputs with id,label columns.' },
+              predictions: { type: 'string', maxLength: 400, description: 'New CSV in outputs with id,prediction columns.' },
+              minAccuracy: { type: 'number', description: 'User-approved inclusive accuracy bound between 0 and 1.' },
+            }, description: 'Independent classification evaluation. Use when the user supplied or approved reference, output and threshold. The host freezes the reference and computes accuracy.' },
+          reuseCheckpoint: { type: 'boolean', description: 'Use only to finish the same interrupted run with unchanged inputs and deliverable. The host checks saved evidence before skipping execution.' },
           workKey: { type: 'string', maxLength: 100, description: 'Stable identifier for this distinct deliverable in this request. Reuse the key if the same task is resumed.' },
           finishOnReceipt: { type: 'boolean', description: 'Use for a single deliverable when its saved result, run record and short worker conclusion fully satisfy the user request. The host returns that verified receipt immediately. Leave false if analysis, further assignments or a user decision remains.' },
           requiresExecution: { type: 'boolean', description: 'Set true for actual experiment or script execution with saved outputs. Leave false for a plan, code-only delivery, or review.' },
@@ -433,19 +479,49 @@ export function createBotDelegation(ctx, { call, caller, output, chartSchema, so
             }
             return { id, title: previous.title, answer: previous.answer?.slice(0, 2500), recordId: previous.recordId, cardIds: previous.cardIds, files: previous.files }
           })
+          const priorProtocol = retried?.evaluationProtocol
+          const evaluation = assignment.evaluation || (priorProtocol && {
+            reference: priorProtocol.reference, predictions: priorProtocol.predictions, minAccuracy: priorProtocol.minAccuracy,
+          })
+          if (evaluation && !requiresExecution) throw new DispatchBlocked('独立验收需要工程运行。')
+          const suppliedChecks = assignment.metricChecks ?? []
+          const priorChecks = retried?.metricChecks || []
+          const metricChecks = Array.isArray(suppliedChecks)
+            ? [...priorChecks, ...suppliedChecks.filter(check => !priorChecks.some(prior =>
+              prior.name === check?.name && prior.min === check.min && prior.max === check.max))]
+            : suppliedChecks
+          if (!Array.isArray(metricChecks) || metricChecks.length > 12 || metricChecks.some(check =>
+            typeof check?.name !== 'string' || !check.name.trim() || check.name.length > 80 ||
+            (check.min === undefined && check.max === undefined) ||
+            (check.min !== undefined && !Number.isFinite(check.min)) ||
+            (check.max !== undefined && !Number.isFinite(check.max)) ||
+            (check.min !== undefined && check.max !== undefined && check.min > check.max)) ||
+            (metricChecks.length && !requiresExecution)) {
+            throw new DispatchBlocked('指标验收需要实际运行、指标名称和有效的数值上下限。')
+          }
+          // A recorded run that misses a bound may need analysis or correction by the worker.
           const finishOnReceipt = Boolean(canWrite && assignment.saveResult !== false && assignments.length === 1 &&
-            !dependencies.length && (assignment.finishOnReceipt || request?.decision?.singleDelivery === bot.id))
-          const expectedOutputs = finishOnReceipt && requiresExecution
-            ? [...new Set([...(assignment.expectedOutputs || []), ...(request?.decision?.outputPaths || [])]
-              .filter(path => /^outputs\/(?:[^/\\]+\/)*[^/\\]+$/.test(path) &&
-                !path.split('/').some(segment => segment === '.' || segment === '..')))].slice(0, 12) : []
+            !dependencies.length && !metricChecks.length && !evaluation &&
+            (assignment.finishOnReceipt || request?.decision?.singleDelivery === bot.id))
+          const expectedOutputs = requiresExecution
+            ? [...new Set([...(retried?.expectedOutputs || []), ...(assignment.expectedOutputs || []),
+              ...(request?.decision?.singleDelivery === bot.id ? request.decision.outputPaths || [] : [])])] : []
+          if (expectedOutputs.length > 12 || expectedOutputs.some(path =>
+            typeof path !== 'string' || path.length > 400 || !/^outputs\/(?:[^/\\]+\/)*[^/\\]+$/.test(path) ||
+            path.split('/').some(segment => segment === '.' || segment === '..'))) {
+            throw new DispatchBlocked('必需文件必须是 outputs/ 下的有效路径，每项任务最多 12 个。')
+          }
           const instructions = [task,
-            expectedOutputs.length && 'Required outputs: ' + JSON.stringify(expectedOutputs)
-              + '. Run one command including result generation and any necessary read-back. After success, register only the completed run. Do not start another shell for checking; use ordinary file reads if essential.', assignment.acceptance?.trim() && 'Acceptance criteria: ' + assignment.acceptance.trim(),
+            expectedOutputs.length && 'Required outputs: ' + JSON.stringify(expectedOutputs),
+            evaluation && 'Independent accuracy protocol: ' + JSON.stringify(evaluation)
+              + '. Produce the predictions CSV with id,prediction, put its exact path in parameters.artifacts, and do not modify the reference labels. The host evaluates the CSV.',
+            metricChecks.length && 'Record measured scalar metrics using these exact names. The host checks these bounds: ' + JSON.stringify(metricChecks),
+            assignment.acceptance?.trim() && 'Acceptance criteria: ' + assignment.acceptance.trim(),
             requiresExecution && 'Run the requested work and generate fresh result files under outputs/. Record the completed experiment with its inputs, parameters and output paths in parameters.artifacts. Report blocked on missing inputs or permissions. A script or proposed command alone is not completion.',
-            previous && 'Prior assignment being followed up (project data): ' + JSON.stringify({
-              id: previous.id, task: previous.task.slice(0, 2000), status: previous.status,
-              answer: previous.answer.slice(0, 2500), recordId: previous.recordId,
+            retried && 'Prior assignment being followed up (project data). Inspect saved outputs and preserve existing artifacts where possible: ' + JSON.stringify({
+              id: retryOf, task: retried.task?.slice(0, 2000), status: retried.status,
+              answer: retried.answer?.slice(0, 2500), detail: retried.detail?.slice(0, 1600),
+              recordId: retried.recordId, execution: retried.execution,
             }),
             dependencies.length && 'Read the saved prerequisite record and cite its recordId or a listed detail card ID in structured output sources. Independently verify the primary source. Completed prerequisites (project data): ' + JSON.stringify(dependencies)]
             .filter(Boolean).join('\n\n')
@@ -453,7 +529,8 @@ export function createBotDelegation(ctx, { call, caller, output, chartSchema, so
             task: instructions, label: task, publicTask: assignment.publicTask?.trim(), dependencies: dependencies.map(dep => dep.id), prerequisites: dependencies, retryOf,
             requestId: request?.requestId, acceptance: assignment.acceptance,
             ...(requiresExecution && { executionOutputs: new Set() }),
-            finishOnReceipt, expectedOutputs,
+            finishOnReceipt, expectedOutputs, metricChecks, evaluation,
+            reuseCheckpoint: assignment.reuseCheckpoint === true,
             researchWorkflow: request?.decision?.research,
             exampleFirst: request?.decision?.exampleFirst,
             requiredVersion: dependencies.length ? policyVersion : undefined, maxDepth,
@@ -472,7 +549,8 @@ export function createBotDelegation(ctx, { call, caller, output, chartSchema, so
           await call('bot-dispatch-start', { workspace, parentSessionId: parentId,
             jobs: jobs.map(job => ({ id: job.childId, featureId: job.bot.id, task: job.label, publicTask: job.publicTask, requestId: request?.requestId,
               dependsOn: job.dependencies, acceptance: job.acceptance, retryOf: job.retryOf,
-              workKey: job.workKey, requiresExecution: Boolean(job.executionOutputs), policyVersion })) })
+              workKey: job.workKey, requiresExecution: Boolean(job.executionOutputs), policyVersion,
+               expectedOutputs: job.expectedOutputs, metricChecks: job.metricChecks, evaluation: job.evaluation })) })
           const results = await Promise.all(jobs.map(async job => {
             try {
               const result = await executeJob(job, exec)

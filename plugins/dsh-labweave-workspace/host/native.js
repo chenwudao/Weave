@@ -575,8 +575,12 @@ export async function registerNative(ctx, port, token) {
         if (experiment && delegated?.executionOutputs && args.status === 'completed') {
           const artifacts = args.parameters?.artifacts
           const expected = delegated.expectedOutputs || []
-          if (!Array.isArray(artifacts) || !artifacts.some(path => delegated.executionOutputs.has(path)) ||
-              !expected.every(path => delegated.executionOutputs.has(path) && artifacts.includes(path))) {
+          const registered = new Set(Array.isArray(artifacts) ? artifacts : [])
+          const missing = expected.filter(path => !delegated.executionOutputs.has(path) || !registered.has(path))
+          if (missing.length) {
+            throw failure('以下必需文件尚未由本次成功命令生成并登记：' + missing.join('、'), 409)
+          }
+          if (![...registered].some(path => delegated.executionOutputs.has(path))) {
             throw failure('完成记录须引用本次工程 Bot 实际成功生成的结果文件。', 409)
           }
         }
@@ -606,6 +610,12 @@ export async function registerNative(ctx, port, token) {
             throw error
           }
         } else result = await invoke()
+        if (experiment && delegated?.evaluation && args.status === 'completed') {
+          const evidence = await call('bot-dispatch-verify', {
+            workspace, id: delegated.childId, paths: [...delegated.executionOutputs],
+          }, exec.signal)
+          if (evidence) result.text = JSON.stringify({ ...JSON.parse(result.text), independentEvaluation: evidence.evaluation })
+        }
         if (experiment && delegated?.resolveExecution && args.status === 'completed') {
           const run = JSON.parse(result.text)
           const receipt = await call('project', { workspace, action: 'bot/execution_receipt',

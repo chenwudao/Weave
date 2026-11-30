@@ -31,7 +31,7 @@ XRD_HISTORY = (f"基于第一阶段调研（记录 {XRD_RECORD}，含卡键："
 @contextmanager
 def test_directory():
     base = Path(tempfile.gettempdir()).resolve()
-    if os.name != "nt" or "--execution-only" not in sys.argv:
+    if os.name != "nt" or not {"--execution-only", "--evaluation-only"}.intersection(sys.argv):
         with TemporaryDirectory(prefix="weave-delegation-", dir=base, ignore_cleanup_errors=True) as directory:
             yield Path(directory)
         return
@@ -88,20 +88,54 @@ def main():
                 latest = intake["latest"]
                 answers = intake.get("answers")
                 needs_review = "WEAVE_DELEGATION_PROBE" in latest
-                missing = ["literature_scope", "deliverable"] if needs_review and not answers else []
-                if needs_review and answers:
-                    assert answers == [
-                        {"id": "workflow_direction", "value": "逐阶段确认"},
-                        {"id": "literature_scope", "value": "只核对 PAPER_ALPHA 和 PAPER_BETA 的原文证据"},
-                        {"id": "deliverable", "value": "带出处的摘要"},
-                    ]
+                expected_answers = [
+                    {"id": "workflow_direction", "value": "逐阶段确认"},
+                    {"id": "literature_scope", "value": "只核对 PAPER_ALPHA 和 PAPER_BETA 的原文证据"},
+                    {"id": "deliverable", "value": "带出处的摘要"},
+                ]
+                if needs_review:
+                    assert (answers or []) == expected_answers[:len(answers or [])]
+                missing = [item["id"] for item in expected_answers[len(answers or []):]] if needs_review else []
                 answer = json.dumps({"mode": "MANAGE" if "WEAVE_LOOKUP_PROBE" in latest else "EXECUTE",
                                      "research": any(marker in latest for marker in ("WEAVE_CLARIFY_PROBE",
                                                       "WEAVE_DIRECT_QUESTION",
                                                       "WEAVE_DELEGATION_PROBE", "WEAVE_BOT_PRESENTATION")),
-                                     "workflow": "confirm" if missing or any(marker in latest for marker in (
+                                     "workflow": "confirm" if needs_review or any(marker in latest for marker in (
                                          "WEAVE_CLARIFY_PROBE", "WEAVE_DIRECT_QUESTION")) else "within_scope",
                                      "missing": missing})
+            elif "WEAVE_INDEPENDENT_EVAL" in user_text:
+                output = "outputs/predictions.csv"
+                if "structured_output" in tools:
+                    if "prediction-command" not in outputs:
+                        shell = next(name for name in ("pwsh", "powershell", "bash") if name in tools)
+                        target = str(tracked_file[0].with_name("predictions.csv"))
+                        if shell == "bash":
+                            code = "printf '%s\\n' id,prediction a,0 b,1 > " + shlex.quote(target)
+                        else:
+                            code = "@('id,prediction', 'a,0', 'b,1') | Set-Content -LiteralPath '" + target.replace("'", "''") + "' -ErrorAction Stop"
+                        command = ("prediction-command", shell, {"command": code, "description": "Write test predictions"})
+                    elif "prediction-run" not in outputs:
+                        command = ("prediction-run", "labweave_experiment_record", {"name": "独立分类验收",
+                                    "parameters": {"artifacts": [output]}, "metrics": {"accuracy": 0.25}, "status": "completed"})
+                    else:
+                        raw = outputs["prediction-run"]
+                        assert raw.startswith("{"), (outputs.get("prediction-command"), raw)
+                        persisted = json.loads(raw)
+                        assert persisted["independentEvaluation"]["checks"][-1]["observed"] == 1, persisted
+                        command = ("prediction-result", "structured_output", {
+                            "title": "分类验收结果", "answer": "已生成两条预测。", "outcome": "completed"})
+                elif "prediction-delegate" not in outputs:
+                    command = ("prediction-delegate", "labweave_bot_delegate", {"assignments": [{
+                        "featureId": engineering_bot["id"], "task": "WEAVE_INDEPENDENT_EVAL：生成并核验预测",
+                        "requiresExecution": True, "expectedOutputs": [output],
+                        "evaluation": {"reference": "labels.csv", "predictions": output, "minAccuracy": 0.9},
+                    }]})
+                else:
+                    delivery = json.loads(outputs["prediction-delegate"])[0]
+                    assert delivery["status"] == "completed", delivery
+                    accuracy = delivery["evaluation"]["checks"][-1]
+                    assert accuracy["observed"] == 1 and accuracy["count"] == 2, accuracy
+                    answer = "独立验收已核对 2/2"
             elif "WEAVE_EXECUTION_RECEIPT" in user_text:
                 if "structured_output" in tools:
                     output = "outputs/lora-result.txt"
@@ -323,6 +357,7 @@ def main():
                 outputs = launcher.workspace.DATA / "projects" / scope / "outputs"
                 outputs.mkdir(parents=True, exist_ok=True)
                 tracked_file.append(outputs / "change-note.txt")
+                (outputs.parent / "labels.csv").write_text("id,label\na,0\nb,1\n", encoding="utf-8")
                 (outputs / "stage.txt").write_text("真实阶段文件", encoding="utf-8")
                 stage_file.update(output_references(scope, ["outputs/stage.txt"])[0])
                 bot_ids.append(features.create_feature(scope, "原文核对", paradigm="notes", temporary=True)["feature"]["id"])
@@ -359,7 +394,7 @@ def main():
     provider: customgw
     model: gpt-fixture-pro
 """, encoding="utf-8")
-                if "--execution-only" in sys.argv:
+                if "--execution-only" in sys.argv or "--evaluation-only" in sys.argv:
                     # Isolate Windows command execution from project-context lookup latency.
                     dispatch = launcher.native_web.dispatch
 
@@ -372,8 +407,13 @@ def main():
                 with launcher.native_services(0, home=home, configured=False, background=False) as (url, _):
                     subprocess.run(["node", str(ROOT / "tests/integration_bot_delegation.cjs")],
                                    input=json.dumps({"url": url, "releaseUrl": f"http://127.0.0.1:{server.server_port}/release",
-                                                     "groupId": group, "memberId": bot_ids[1], "executionOnly": "--execution-only" in sys.argv}),
+                                                     "groupId": group, "memberId": bot_ids[1], "executionOnly": "--execution-only" in sys.argv,
+                                                     "evaluationOnly": "--evaluation-only" in sys.argv}),
                                    text=True, cwd=ROOT, check=True, timeout=240)
+                    if "--evaluation-only" in sys.argv:
+                        assert (outputs / "predictions.csv").is_file()
+                        print("浏览器、工程命令、独立评分和正式交付已验证")
+                        return
                     if "--execution-only" in sys.argv:
                         assert (outputs / "lora-result.txt").read_text(encoding="utf-8-sig").strip() == "8192"
                         print("Windows 工程 Bot 运行与持久化交付已验证")

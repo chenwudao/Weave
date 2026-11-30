@@ -16,6 +16,9 @@ const questions = new Map([
 ])
 
 const pause = '先暂停'
+const firstStageChoices = new Set(['只做当前一步', '逐阶段确认'])
+const continuationReply = /^(?:请接着做|继续(?:做|吧|执行)?|接着做|按刚才(?:的方案)?继续|只做当前一步|逐阶段确认)[。！!\s]*$/u
+const askWhatIsMissing = /^(?:(?:还)?(?:有)?什么(?:没|未|要|需要)(?:确认|确定|补充)(?:[，,\s]*(?:请)?告诉我)?|(?:还)?缺什么(?:信息|条件)?|为什么(?:暂停|卡住))[？?。！!\s]*$/u
 const clarificationOptions = new Map([
   ['workflow_direction', [
     { label: '只做当前一步', description: '完成眼前的任务后停下来。' },
@@ -56,13 +59,32 @@ const textOf = message => message.content.filter(part => part.type === 'text').m
 const routingFailure = reason => ({ mode: 'CLARIFY', missing: [], unavailable: true, routingFailure: reason })
 const invalidFormat = routingFailure('format')
 
+function providerFailure(error) {
+  const code = String(error?.code || error?.cause?.code || '').toUpperCase()
+  const status = Number(error?.status ?? error?.statusCode ?? error?.response?.status)
+  if (error?.name === 'TimeoutError' || ['ETIMEDOUT', 'TIMEOUT'].includes(code)) return 'timeout'
+  if (status === 402 || ['QUOTA', 'INSUFFICIENT_QUOTA'].includes(code)) return 'quota'
+  if (status === 429 || code === 'RATE_LIMIT') return 'rate_limit'
+  if ([401, 403].includes(status)) return 'authorization'
+  return 'connection'
+}
+
+function withPendingQuestion(decision, answers) {
+  const id = decision.missing?.find(field => !answers.some(answer => answer.id === field && answer.value !== pause))
+    || decision.missing?.find(field => field !== 'workflow_direction'
+      || (decision.clarifications?.has(field) &&
+        decision.clarifications.get(field).question !== questions.get(field)))
+  return { ...decision, answers,
+    ...(id && { pendingQuestion: decision.clarifications?.get(id)?.question || questions.get(id) }) }
+}
+
 function broadProjectName(text) {
   const match = /^\s*(?:请)?(?:帮我)?(?:新建|创建|建立)(?:一个|个)?\s*(?:(?:跟|和|与)\s*)?(?:(.{1,64}?)(?:相关|领域|方面)(?:的)?|关于\s*(.{1,64}?))\s*项目\s*[。！!]?\s*$/u.exec(text)
   const field = match && (match[1] || match[2]).trim().replace(/的$/u, '').trim()
   return field && field + ' 研究'
 }
 
-function parseDecision(text, { interactive, forceExecution, routing, reuseExisting, allowDirectAnswer }) {
+function parseDecision(text, { interactive, forceExecution, routing, reuseExisting, allowDirectAnswer, answers }) {
   try {
     const clean = text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '')
     let value
@@ -98,12 +120,24 @@ function parseDecision(text, { interactive, forceExecution, routing, reuseExisti
     const mode = forceExecution && !covered ? 'EXECUTE' : value.mode
     const exampleFirst = interactive && value.reply === 'example' && !creation && !covered && value.mode !== 'CLARIFY'
     const chatExample = exampleFirst && mode === 'MANAGE'
-    const needsDirection = research && !covered && !chatExample && (value.workflow === 'confirm'
+    const firstStageConfirmed = answers?.some(answer =>
+      answer.id === 'workflow_direction' && firstStageChoices.has(answer.value))
+    // The confirmed first stage overrides only a generic scope flag. A specific blocker still wins.
+    const genericBlocker = hasBlocker && blocker.id === 'workflow_direction' &&
+      blocker.question.trim() === questions.get('workflow_direction')
+    const genericDirectionResolved = firstStageConfirmed && (!hasBlocker || genericBlocker) &&
+      (value.mode === 'EXECUTE' || value.mode === 'CLARIFY') && missingFields.every(field => field === 'workflow_direction')
+    const needsDirection = research && !covered && !chatExample && !genericDirectionResolved && (value.workflow === 'confirm'
       || (value.mode === 'EXECUTE' && value.workflow !== 'within_scope'))
     const fields = new Set(missingFields)
-    if (needsDirection) fields.add('workflow_direction')
+    if (genericDirectionResolved) fields.delete('workflow_direction')
+    if (needsDirection && !fields.size) fields.add('workflow_direction')
     if (chatExample) fields.delete('workflow_direction')
     const missing = [...fields].slice(0, 3)
+    if (genericDirectionResolved && value.mode === 'CLARIFY') {
+      // No concrete action was classified as ready. Let the conversation propose one without executing.
+      return { mode: 'MANAGE', research, missing: [], firstStagePlanning: true }
+    }
     if (missing.length || value.mode === 'CLARIFY') {
       const clarifications = new Map()
       const supplied = Array.isArray(value.clarifications) ? value.clarifications : []
@@ -130,8 +164,9 @@ function parseDecision(text, { interactive, forceExecution, routing, reuseExisti
 
 export function createResearchIntake(ctx, call) {
   const prepared = new WeakMap()
+  const pending = new WeakMap()
   async function assess({ agent, workspace, latest, material = '', interactive, forceExecution = false, modelSelection, signal, answers,
-    routing, reuseExisting = false, allowDirectAnswer = false }) {
+    routing, reuseExisting = false, allowDirectAnswer = false, continuation }) {
     const recent = agent.session.deriveMessages().filter(message =>
       (message.source?.kind === 'user' || message.role === 'assistant')
       && message.content.some(part => part.type === 'text' && part.text)).slice(-8).map(message => {
@@ -153,7 +188,7 @@ export function createResearchIntake(ctx, call) {
       deadline.throwIfAborted()
       const project = raw ? JSON.parse(raw.text) : {}
       const request = latest.length <= 16000 ? latest : latest.slice(0, 8000) + '\n[… request truncated …]\n' + latest.slice(-8000)
-      const content = JSON.stringify({ recent, latest: request, material: material.slice(0, 4000), answers, routing, reuseExisting,
+      const content = JSON.stringify({ recent, latest: request, material: material.slice(0, 4000), answers, continuation, routing, reuseExisting,
         project: {
           name: project.name, description: project.description?.slice(0, 1000), topic: project.topic,
           recentResources: project.notes?.library?.map(entry => ({ name: entry.text?.slice(0, 160),
@@ -162,7 +197,8 @@ export function createResearchIntake(ctx, call) {
             .map(item => item.content),
         }, interactive, forceExecution, allowDirectAnswer })
       stage = 'model'
-      const system = answers ? routingPrompt + '\n\n' + answerRouting : routingPrompt
+      const system = routingPrompt + (answers?.length ? '\n\n' + answerRouting : '') +
+        (continuation ? '\nIf the latest message continues the pending request, use its original goal and last unresolved question. Treat the latest message as new information; an unrelated request supersedes the pending request. In a continuation, preserve priorAnswers as constraints; never carry them over to a new task. A bare continue is not an answer to a missing data or permission question.' : '')
       for (let attempt = 0; attempt < 2; attempt++) {
         let answer = ''
         const blocks = []
@@ -176,12 +212,12 @@ export function createResearchIntake(ctx, call) {
           if (chunk.type === 'block-end' && chunk.block?.type === 'text') blocks.push(chunk.block.text)
           if (chunk.type === 'error' || (chunk.type === 'finish' && chunk.reason?.kind === 'error')) {
             const error = chunk.error || chunk.reason?.error
-            return fail(error?.name === 'TimeoutError' || /^(?:ETIMEDOUT|TIMEOUT)$/.test(error?.code) ? 'timeout' : 'connection')
+            return fail(providerFailure(error))
           }
         }
         deadline.throwIfAborted()
         const decision = parseDecision(blocks.length ? blocks.join('\n') : answer, { interactive, forceExecution, routing, reuseExisting,
-          allowDirectAnswer: allowDirectAnswer && !answers?.length })
+          allowDirectAnswer: allowDirectAnswer && !answers?.length, answers })
         if (!decision.unavailable) return decision
         if (Date.now() - started > 13000) break
       }
@@ -189,15 +225,46 @@ export function createResearchIntake(ctx, call) {
     } catch (error) {
       signal.throwIfAborted()
       if (timeout.aborted || error?.name === 'TimeoutError') return fail('timeout')
-      return fail(stage === 'context' ? 'context' : 'connection')
+      return fail(stage === 'context' ? 'context' : providerFailure(error))
     }
   }
 
   async function resolve(options) {
     const name = options.onlyResearch && broadProjectName(options.latest)
     if (name) return { mode: 'MANAGE', research: false, missing: [], creation: { kind: 'named_only', name } }
-    let decision = await assess(options)
-    const answers = []
+    const scope = options.workspace?.id ?? options.workspace?.path ?? null
+    const previous = options.workspace && pending.get(options.agent)
+    const continuation = previous?.scope === scope && previous
+    const latest = options.latest.trim()
+    if (continuation && askWhatIsMissing.test(latest)) {
+      return { mode: 'MANAGE', research: false, missing: [],
+        directAnswer: '继续前需要确认：' + continuation.question }
+    }
+    const explicitContinuation = continuation && continuationReply.test(latest)
+    // Reuse recorded answers only on explicit continuation in the same project and conversation.
+    const answers = explicitContinuation ? [...continuation.answers] : []
+    const stage = latest.replace(/[。！!\s]+$/u, '')
+    if (explicitContinuation && firstStageChoices.has(stage) && continuation.question === questions.get('workflow_direction')) {
+      const prior = answers.findIndex(item => item.id === 'workflow_direction')
+      if (prior !== -1) answers.splice(prior, 1)
+      answers.push({ id: 'workflow_direction', value: stage })
+    }
+    const assessment = continuation ? { ...options,
+      continuation: { originalRequest: continuation.originalRequest, question: continuation.question,
+        priorAnswers: continuation.answers },
+      ...(explicitContinuation && { forceExecution: false }),
+    } : options
+    const finalize = (result) => {
+      const final = withPendingQuestion(result, answers)
+      if (!options.workspace) return final
+      if (final.mode === 'CLARIFY' && final.pendingQuestion) {
+        pending.set(options.agent, { scope, question: final.pendingQuestion,
+          originalRequest: explicitContinuation ? continuation.originalRequest : latest.slice(0, 4000),
+          answers: answers.filter(answer => answer.value !== pause) })
+      } else if (!final.unavailable) pending.delete(options.agent)
+      return final
+    }
+    let decision = await assess({ ...assessment, answers })
     if (options.onlyResearch) {
       let creation = decision.creation
       if (creation?.kind === 'start' && (!creation.authorization || !options.latest.includes(creation.authorization)
@@ -223,7 +290,7 @@ export function createResearchIntake(ctx, call) {
         result = await ctx.userQuestions.ask({ agent: options.agent, signal: options.signal, questions: items })
       } catch (error) {
         options.signal.throwIfAborted()
-        return { ...decision, answers, clarification: error.code === 'ASK_CANCELLED' ? 'paused' : 'unavailable' }
+        return finalize({ ...decision, clarification: error.code === 'ASK_CANCELLED' ? 'paused' : 'unavailable' })
       }
       const batch = fields.map(id => {
         const answer = result?.answers?.find(answer => answer.id === id)
@@ -233,12 +300,12 @@ export function createResearchIntake(ctx, call) {
       })
       answers.push(...batch.filter(answer => answer.value))
       if (batch.some(answer => !answer.value || answer.value === pause)) {
-        return { ...decision, answers, clarification: 'paused' }
+        return finalize({ ...decision, clarification: 'paused' })
       }
-      const reassessed = await assess({ ...options, answers, forceExecution: false })
+      const reassessed = await assess({ ...assessment, answers, forceExecution: false })
       decision = { ...reassessed, research: Boolean(decision.research || reassessed.research) }
     }
-    return { ...decision, answers }
+    return finalize(decision)
   }
 
   return {

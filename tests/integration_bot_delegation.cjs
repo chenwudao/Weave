@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const { chromium } = require('playwright')
 
 async function main() {
-  const { url, releaseUrl, groupId, memberId, executionOnly } = JSON.parse(fs.readFileSync(0, 'utf8'))
+  const { url, releaseUrl, groupId, memberId, executionOnly, evaluationOnly } = JSON.parse(fs.readFileSync(0, 'utf8'))
   const channel = process.env.PLAYWRIGHT_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chromium')
   const browser = await chromium.launch({ channel, headless: true })
   try {
@@ -23,12 +23,21 @@ async function main() {
     if (!await input.waitFor({ timeout: 8000 }).then(() => true, () => false)) {
       await nav.getByRole('button', { name: '在分派验收项目中新建对话', exact: true }).click()
     }
-    if (executionOnly) {
+    if (executionOnly || evaluationOnly) {
       await chat.getByText('工作区内修改', { exact: true }).waitFor()
-      await input.fill('请工程台实际运行 LoRA 参数核算并保存结果。WEAVE_EXECUTION_RECEIPT')
+      await input.fill(evaluationOnly
+        ? '让工程台生成预测，参考 labels.csv，输出 outputs/predictions.csv，最低准确率 90%。WEAVE_INDEPENDENT_EVAL'
+        : '请工程台实际运行 LoRA 参数核算并保存结果。WEAVE_EXECUTION_RECEIPT')
       await chat.getByRole('button', { name: '发送消息', exact: true }).click()
       try {
-        await chat.getByText('工程 Bot 已运行并交付 8192', { exact: true }).waitFor({ timeout: 195000 })
+        await chat.getByText(evaluationOnly ? '独立验收已核对 2/2' : '工程 Bot 已运行并交付 8192',
+          { exact: true }).waitFor({ timeout: evaluationOnly ? 45000 : 195000 })
+        if (evaluationOnly) {
+          await page.getByRole('button', { name: '项目任务', exact: true }).click()
+          const tasks = page.getByRole('dialog', { name: '项目任务', exact: true })
+          await tasks.getByText('分类验收结果', { exact: true }).click()
+          await tasks.getByText(/按样本重新计算：2\/2/).waitFor()
+        }
       } catch (error) {
         console.error('工程验收现场', (await chat.innerText()).slice(-1400))
         throw error
@@ -62,14 +71,21 @@ async function main() {
     assert.equal(await chat.getAttribute('data-conversation-session'), questionSession)
     await question.getByRole('radio', { name: '先暂停' }).click()
     if (await question.isVisible()) await question.getByRole('button', { name: /提交|完成/ }).click()
-    await chat.getByText('已暂停本轮任务。', { exact: true }).waitFor()
+    await chat.getByText(/已暂停本轮任务。/).waitFor()
     await page.getByRole('button', { name: '项目任务', exact: true }).click()
     const clarificationTasks = page.getByRole('dialog', { name: '项目任务', exact: true })
     await clarificationTasks.getByText('本项目还没有分派给 Bot 的任务。').waitFor()
     await clarificationTasks.getByRole('button', { name: '关闭 项目任务', exact: true }).click()
+    await input.fill('有什么没确定，告诉我')
+    await chat.getByRole('button', { name: '发送消息', exact: true }).click()
+    await chat.getByText('继续前需要确认：这次希望研究推进到哪一步？', { exact: true }).waitFor()
+
     await input.fill('请梳理两份论文的证据，并按研究流程往下推进。WEAVE_DELEGATION_PROBE')
     await chat.getByRole('button', { name: '发送消息', exact: true }).click()
     await question.getByRole('radio', { name: '逐阶段确认' }).click()
+    const stageQuestion = question.filter({ has: page.getByRole('heading', { name: '这次希望研究推进到哪一步？' }) })
+    if (await stageQuestion.isVisible()) await stageQuestion.getByRole('button', { name: /提交|完成/ }).click()
+
     await question.getByRole('heading', { name: /文献要围绕哪个主题/ }).waitFor()
     const customAnswer = question.getByPlaceholder('输入你的答案')
     await customAnswer.fill('只核对 PAPER_ALPHA 和 PAPER_BETA 的原文证据')
@@ -321,7 +337,7 @@ async function main() {
       const botQuestion = boardChat.locator('[data-question-key]:visible')
       await botQuestion.getByRole('heading', { name: '这次希望研究推进到哪一步？' }).waitFor()
       await botQuestion.getByRole('button', { name: '跳过', exact: true }).click()
-      await boardChat.getByText('已暂停本轮任务。', { exact: true }).waitFor()
+      await boardChat.getByText(/已暂停本轮任务。/).waitFor()
       const topRows = nav.locator(':scope > .lw-row')
       const archiveToggle = topRows.getByRole('button', { name: '归档 Bot', exact: true })
       const archive = nav.getByRole('group', { name: '已归档 Bot', exact: true })
@@ -440,7 +456,7 @@ async function main() {
       await page.emulateMedia({ colorScheme: 'dark' })
       await page.evaluate(() => { document.body.style.zoom = '1.25' })
       await assistantQuestion.getByRole('button', { name: '放弃整组问题' }).click()
-      await assistant.getByText('已暂停本轮任务。', { exact: true }).waitFor()
+      await assistant.getByText(/已暂停本轮任务。/).waitFor()
     } catch (error) {
       console.error((await page.locator('body').innerText()).slice(-1800))
       throw error
