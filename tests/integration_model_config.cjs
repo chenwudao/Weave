@@ -64,7 +64,7 @@ async function run() {
       await entry.click()
       const action = name => guide.getByRole('button', { name, exact: true })
       await action('开始科研快跑').click()
-      await guide.getByText(/请先在「模型与 API」配置可用模型/).waitFor()
+      await guide.getByText(/项目聊天后，可先选低推理强度.*没有低档就用模型默认/).waitFor()
       await action('继续').click()
       await action('使用当前项目').click()
       const labels = ['样例证据', '证据关系', '预测假设', '验证目标', '预测对照', '验证目标']
@@ -196,12 +196,13 @@ async function run() {
       const entry = page.getByRole('button', { name: '使用指引', exact: true }).first()
       const onboarding = page.getByRole('region', { name: '使用指引', exact: true })
       await onboarding.waitFor()
+      await onboarding.getByText(/拖动旁边的「使用指引」方块.*Tab.*方向键/).waitFor()
       assert.equal(await page.locator('.lw-footer-bar').getByRole('button', { name: '使用指引', exact: true }).count(), 0)
       assert.equal(await button('使用指引').count(), 1)
       assert.ok(await onboarding.evaluate(el => {
         const bounds = el.getBoundingClientRect()
         return bounds.right <= innerWidth && bounds.left >= 0 && bounds.bottom <= innerHeight
-          && Math.abs(bounds.width - bounds.height) < 2
+          && Number.parseFloat(el.style.maxHeight) > 336
       }))
       assert.equal(await onboarding.locator('summary').count(), 0)
       const initialAnchor = await entry.boundingBox()

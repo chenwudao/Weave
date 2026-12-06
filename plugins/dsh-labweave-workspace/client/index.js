@@ -7464,17 +7464,21 @@ window.__ModuleLoader__.load({
         const x = guideClamp(position.x * width, safe, width - safe)
         const y = guideClamp(position.y * height, safe, height - safe)
         const offset = guideHalf + guideGap
-        const max = Math.min(336, width - 2 * guideMargin, height - 2 * guideMargin)
+        const panelWidth = Math.max(0, Math.min(336, width - 2 * guideMargin))
+        const panelHeight = Math.max(0, Math.min(372, height - 2 * guideMargin - Math.min(128, height * 0.2)))
         const spaces = [x - offset - guideMargin, width - x - offset - guideMargin,
           height - y - offset - guideMargin, y - offset - guideMargin]
-        const side = spaces.findIndex(space => space >= max)
-        const direction = side === -1 ? spaces.indexOf(Math.max(...spaces)) : side
-        const size = Math.max(0, Math.min(max, spaces[direction]))
-        return { launcher: { left: x, top: y }, panel: { width: size, height: size,
-          left: direction === 0 ? x - offset - size : direction === 1 ? x + offset
-            : guideClamp(x - size / 2, guideMargin, width - size - guideMargin),
-          top: direction === 2 ? y + offset : direction === 3 ? y - offset - size
-            : guideClamp(y - size / 2, guideMargin, height - size - guideMargin) } }
+        const sizes = spaces.map((space, index) => Math.max(0, Math.min(space, index < 2 ? panelWidth : panelHeight)))
+        const areas = sizes.map((size, index) => size * (index < 2 ? panelHeight : panelWidth))
+        const direction = areas.indexOf(Math.max(...areas))
+        const w = direction < 2 ? sizes[direction] : panelWidth
+        const h = direction < 2 ? panelHeight : sizes[direction]
+        return { launcher: { left: x, top: y }, panel: { width: w, maxHeight: h,
+          left: direction === 0 ? x - offset - w : direction === 1 ? x + offset
+            : guideClamp(x - w / 2, guideMargin, width - w - guideMargin),
+          ...(direction === 3 ? { bottom: height - y + offset } : {
+            top: direction === 2 ? y + offset : guideClamp(y - h / 2, guideMargin, height - h - guideMargin),
+          }) } }
       }
 
       function FloatingGuide({ open, label, labelLines, description, panelId, launcherRef, toggle, children }) {
@@ -7542,7 +7546,7 @@ window.__ModuleLoader__.load({
         }
         return h('div', { className: 'lw-guide-float', ref: area },
           placement && Btn({ className: 'lw-guide-launcher', ref: launcherRef, style: placement.launcher,
-            title: label, 'aria-label': label, 'aria-description': description, 'aria-expanded': open, 'aria-controls': open ? panelId : undefined,
+            title: description, 'aria-label': label, 'aria-description': description, 'aria-expanded': open, 'aria-controls': open ? panelId : undefined,
             onPointerDown: begin, onPointerMove: move, onPointerUp: end, onLostPointerCapture: end, onPointerCancel: end,
             onKeyDown: moveWithKeys, onClick: event => {
               if (suppress.current && event.detail > 0) { suppress.current = false; return }
@@ -8053,8 +8057,8 @@ window.__ModuleLoader__.load({
         const draftReady = inProjectChat && watch?.id === session.id
         const description = [
           mode === 'research'
-            ? copy('科研快跑会使用真实的项目对话和 Bot。请先在「模型与 API」配置可用模型，已经配置好就继续。',
-              'The walkthrough uses actual project chat and Bots. Connect a model in Models & API, or continue if one is already available.')
+            ? copy('请先在「模型与 API」配置可调用工具的模型。进入项目聊天后，可先选低推理强度，缩短单轮等待；没有低档就用模型默认。若反复漏掉来源或交付文件，再提高一档。',
+              'Connect a model that supports tool calls in Models & API. In project chat, try low reasoning effort for shorter turns, or use the model default if low is unavailable. Raise the effort if the model repeatedly misses sources or deliverables.')
             : copy('在「模型与 API」里选择供应商并保存密钥。已配置好或暂时没有密钥，都可以继续。',
             'Choose a provider and save your key in Models & API. You can continue if you already have a model or want to set it up later.'),
           createdProject ? copy('助手已创建「' + createdProject.name + '」。打开项目，继续下一步。',
@@ -8094,6 +8098,8 @@ window.__ModuleLoader__.load({
               onClick: close }, h(Icon, { name: 'close' }))),
           mode === 'start' && h(React.Fragment, null,
             h('h2', null, copy('在 Weave 跑完一次小研究', 'Run a small study in Weave')),
+            h('p', null, copy('挡住画布时，拖动旁边的「使用指引」方块，弹窗会跟着移动。也可以用 Tab 选中方块，再按方向键。',
+              'If the guide covers the canvas, drag the Guide square beside it. The panel follows. You can also focus the square with Tab and use the arrow keys.')),
             h('p', null, copy('每轮发一条提示词，再看一个 Bot 的产出。用内置样例跑完研究闭环，再练聚合、归档和查看项目工具与设置。需要可用模型。',
               'Send one prompt at a time and inspect a Bot’s output. Run a sample research loop, then practise grouping and archiving and explore project tools and settings. A model is required.')),
             h('div', { className: 'lw-start-guide-options' },
