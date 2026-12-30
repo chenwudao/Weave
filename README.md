@@ -1,5 +1,12 @@
 # Weave
 
+[中文](#zh) · [English](#english)
+
+Weave is a local-first AI project workspace. Follow a task from a source document to a hypothesis, an experiment and a saved result. Try the built-in forecasting example without a model key.
+
+<a id="zh"></a>
+
+
 Weave 是一个本地优先的 AI 项目工作区。它把项目对话、资料、任务分派、实验记录和交付文件放在一起。项目主对话负责澄清和验收，负责具体工作的功能 Bot 保留独立对话和结构化画布。暂停之后，可以从原对话、任务状态和已保存的产物继续。
 
 科研是 Weave 的主要应用场景。可以从论文原文找到证据，在导图上连接证据与假设，把假设变成可验收的任务，再通过工程台记录实际运行和结果。产品需求、代码检查和数据分析也可以使用同一套项目与 Bot。
@@ -224,3 +231,92 @@ Windows 浏览器测试默认使用 Edge。使用 Node 24 可从仓库根目录�
 - [功能 Bot 与项目执行](docs/功能Bot与项目代码沙盒设计.md)
 - [原生 Web、使用指引与示范项目实现](docs/DSH前端适配路线.md)
 - [开发基线与接口地图](docs/开发基线与接口地图.md)
+
+
+<a id="english"></a>
+
+## English
+
+[Launcher](scripts/start.py) · [Forecast example](demo/api/showcase.py) · [Acceptance checks](demo/api/experiment_acceptance.py) · [Runtime tests](docs/dsh-runtime-validation.md)
+
+### Start locally
+
+Use Git and Python 3.12. The project pins 3.12.6 for validation. The first launch downloads [the runtime dependencies](requirements-runtime.txt) into `.venv` and opens the browser. The bundled runtime serves the interface, so normal use requires no Node.js build.
+
+**Windows PowerShell**
+
+```powershell
+py -3.12 --version
+git clone --branch main https://github.com/chenwudao/Weave.git
+Set-Location Weave
+.\start.ps1
+```
+
+If the PowerShell launcher is unavailable, run `py -3.12 scripts/start.py` from the repository root.
+
+**Linux Bash**
+
+```bash
+python3.12 --version
+git clone --branch main https://github.com/chenwudao/Weave.git
+cd Weave
+bash start.sh
+```
+
+Keep the launch terminal open. The default address is `http://127.0.0.1:8770`. Use the full login link printed in the terminal if the browser does not open automatically. Pass `--no-open` to print the link, `--port 8780` to choose another web port or `--install-only` to prepare the environment. Stop this instance with Ctrl+C or the launcher's `--stop` option.
+
+### Check a forecast without a model key
+
+1. Choose **稍后配置** to defer model setup. Select **打开示范项目** in the welcome screen or floating guide. Open **示范项目 · 需求预测**.
+2. Read the hypothesis in the project chat. Does the average of the previous three days forecast demand better than yesterday’s value?
+3. Open **预测对照** to view the experiment. Find `outputs/showcase-forecast.csv` through **工具 → 空间存储**. The first six days provide history, and days 7–13 are scored using only earlier observations.
+4. On day 7, actual demand was 20. Check that the two forecasts and absolute errors match the table, then average each error column over the seven evaluated days.
+
+| Predictor | Day 7 forecast | Day 7 absolute error | Seven-day MAE | CSV column |
+| --- | ---: | ---: | ---: | --- |
+| Previous day | 14 | 6 | 2.43 | `last_day_error` |
+| Previous three days | 13 | 7 | 2.67 | `average_3_error` |
+
+The previous day performed better on this synthetic series. Follow the result back to the hypothesis and evidence map to see how the conclusion changed. To start new assistant conversations and delegate work, configure a provider and model in **模型与 API**.
+
+### Work with project Bots
+
+The global assistant handles navigation and coordination. The project conversation defines tasks, assigns work and checks results. Each Bot has its own conversation and one primary canvas. Project members share sources, rules and confirmed decisions within that project.
+
+| Canvas | Example |
+| --- | --- |
+| Goals | Define inputs, dependencies, deadlines and acceptance criteria. |
+| Notes | Save an excerpt with a page number and source. |
+| Mind map | Trace evidence that supports or challenges a claim. |
+| Ideas | Record a testable hypothesis and possible counterexamples. |
+| Engineering | Inspect commands, logs, metrics and output files. |
+
+In project chat, specify the inputs, permitted actions, deliverables and acceptance criteria. Ask the project to reuse a suitable Bot or create one as needed. Open **项目任务** to inspect the actual assignee and blockers. Independent tasks can run together. Dependent tasks wait for accepted inputs. Follow up in the original conversation to resume an interrupted task.
+
+### Verify an experiment
+
+For classification, provide a UTF-8 reference CSV with `id,label` outside `outputs/`. Ask the engineering Bot to register a new `outputs/predictions.csv` with `id,prediction`. Set the required accuracy before dispatch. IDs must be unique and match across files. Each file is limited to 8 MiB and 100,000 rows.
+
+The [acceptance module](demo/api/experiment_acceptance.py) records the reference digest and recomputes accuracy by ID. If inputs or the acceptance threshold change, agree on the new conditions before resuming. The workspace can reuse an accepted checkpoint while its files still match.
+
+### Local data and backups
+
+Project state lives in `demo/.local/workspace.sqlite3`. Generated files live under `demo/.local/projects/<project_id>/outputs/`. External directories and provider credentials need separate backups. An online model, literature search or repository clone sends requests to the corresponding service.
+
+Stop Weave before taking a backup. On Linux, run `bash start.sh --stop` followed by `bash start.sh --backup`. On Windows, use `.\start.ps1 --stop` and `.\start.ps1 --backup`. The launcher prints the ZIP path. To restore, place the archive in `demo/backups/` and pass only its filename to `--restore`. Restore native sessions to the original data location because they can contain absolute paths.
+
+### Development checks
+
+Use Node.js 24 and the locked Playwright dependencies for browser integration tests. For Linux, run the following from the repository root.
+
+```bash
+bash start.sh --install-only
+.venv/bin/python -m unittest discover -s tests
+npm ci
+npx playwright install chromium
+PLAYWRIGHT_CHANNEL=chromium .venv/bin/python tests/integration_showcase.py
+```
+
+On Windows the browser tests use Edge by default. See [the user guide](docs/Weave项目介绍与功能说明.md), [delegation test](tests/integration_bot_delegation.py) and [research example](tests/research_case.py) for additional checks.
+
+[返回中文](#zh)
